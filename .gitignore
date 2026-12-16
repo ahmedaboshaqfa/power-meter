@@ -1,0 +1,21 @@
+# بيانات المستخدم
+*.csv
+settings.json
+game-session.json
+*.flag
+fps-debug.txt
+install-log.txt
+/*.html
+/*.pdf
+/*.vbs
+# ملاحظات التطوير
+CLAUDE.md
+.claude/
+docs/*.md
+# برامج جاهزة، شوف THIRD-PARTY.txt
+LHM/
+PawnIO/
+PresentMon/
+# ناتج البناء
+installer-src/build/
+*.exe

@@ -1,0 +1,18 @@
+Third-party software used by Power Meter (included in the installer, unmodified)
+
+LibreHardwareMonitorLib 0.9.6
+  License: Mozilla Public License 2.0 (https://www.mozilla.org/MPL/2.0/)
+  Source:  https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+  Its folder also contains the .NET support libraries it ships with.
+
+PresentMon 2.6.1 (Intel)
+  License: MIT
+  Source:  https://github.com/GameTechDev/PresentMon
+
+PawnIO 2.2.0 (namazso)
+  License: GNU General Public License v2 or later, with the exceptions in its README
+  Source:  https://github.com/namazso/PawnIO
+  Installer: https://github.com/namazso/PawnIO.Setup
+
+Power estimates for screens and laptops come from the public ENERGY STAR data
+(https://data.energystar.gov).

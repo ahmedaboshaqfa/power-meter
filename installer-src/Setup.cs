@@ -1,0 +1,223 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("تثبيت عداد الكهرباء")]
+[assembly: AssemblyProduct("عداد الكهرباء")]
+[assembly: AssemblyCompany("م. أحمد أبو شقفة")]
+[assembly: AssemblyCopyright("© 2026 م. أحمد أبو شقفة، 0597192134. جميع الحقوق محفوظة")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+static class Setup {
+    static readonly Color Bg = ColorTranslator.FromHtml("#1B2529"), Text = ColorTranslator.FromHtml("#E9EDE6"),
+        Muted = ColorTranslator.FromHtml("#8C9EA3"), Amber = ColorTranslator.FromHtml("#E8B04A"), Line = ColorTranslator.FromHtml("#2E3D43");
+    static string Dir;
+    static string TaskName = "PowerMeter";
+    static bool Test;
+    static string Device = "";   // PC / Laptop
+
+    static bool En, DirFixed, Toggle;
+    static string T(string ar, string en) { return En ? en : ar; }
+    // مجلد البرنامج: الموجود أصلاً، وإلا حسب اللغة
+    static void PickDir() {
+        if (DirFixed) return;
+        string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string a = Path.Combine(docs, "عداد الكهرباء"), e = Path.Combine(docs, "Power Meter");
+        if (File.Exists(Path.Combine(a, "PowerMeter.ps1"))) Dir = a;
+        else if (File.Exists(Path.Combine(e, "PowerMeter.ps1"))) Dir = e;
+        else Dir = En ? e : a;
+    }
+    static bool SavedEnglish() {
+        try { return System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(Path.Combine(Dir, "settings.json")), "\"Lang\"\\s*:\\s*\"en\""); } catch { return false; }
+    }
+
+    // التخمين الأولي: إعداد قديم إذا موجود، وإلا إذا في بطارية فهو لابتوب
+    static string GuessDevice() {
+        try {
+            string s = Path.Combine(Dir, "settings.json");
+            if (File.Exists(s)) {
+                string j = File.ReadAllText(s);
+                if (j.Contains("\"DeviceType\":  \"Laptop\"") || j.Contains("\"DeviceType\":\"Laptop\"") || j.Contains("\"DeviceType\": \"Laptop\"")) return "Laptop";
+                if (j.Contains("\"DeviceType\":  \"PC\"") || j.Contains("\"DeviceType\":\"PC\"") || j.Contains("\"DeviceType\": \"PC\"")) return "PC";
+            }
+        } catch { }
+        try { if (SystemInformation.PowerStatus.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery) return "Laptop"; } catch { }
+        return "PC";
+    }
+    [STAThread]
+    static int Main(string[] args) {
+        Application.EnableVisualStyles();
+        bool langSet = false, uninstall = false, quiet = false;
+        foreach (string a in args) {
+            if (a == "/uninstall") uninstall = true;
+            else if (a == "/quiet") quiet = true;
+            else if (a.StartsWith("/dir:")) { Dir = a.Substring(5); DirFixed = true; }
+            else if (a.StartsWith("/task:")) { TaskName = a.Substring(6); Test = true; }
+            else if (a.StartsWith("/device:")) Device = a.Substring(8);
+            else if (a.StartsWith("/lang:")) { En = a.Substring(6) == "en"; langSet = true; }
+        }
+        PickDir();
+        if (!langSet) En = SavedEnglish();
+        if (quiet) { string err = uninstall ? DoUninstall(false) : DoInstall(); Console.WriteLine(err ?? "OK"); return err == null ? 0 : 1; }
+        if (uninstall) return RunUninstallUi();
+        int rc;
+        do { Toggle = false; rc = RunInstallUi(); if (Toggle) { En = !En; PickDir(); } } while (Toggle);
+        return rc;
+    }
+
+    static Form NewForm(string title, int h) {
+        Form f = new Form();
+        f.Text = title; f.RightToLeft = En ? RightToLeft.No : RightToLeft.Yes; f.RightToLeftLayout = !En;
+        f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
+        f.StartPosition = FormStartPosition.CenterScreen; f.BackColor = Bg; f.ForeColor = Text;
+        f.ClientSize = new Size(420, h); f.Font = new Font("Segoe UI", 10f);
+        try { f.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        return f;
+    }
+    static Label NewLabel(Form f, string t, int y, int h, Font font, Color c) {
+        Label l = new Label(); l.Text = t; l.Location = new Point(24, y); l.Size = new Size(372, h); l.ForeColor = c; l.Font = font;
+        f.Controls.Add(l); return l;
+    }
+    static Button NewButton(Form f, string t, int x, int y, int w, bool primary) {
+        Button b = new Button(); b.Text = t; b.Location = new Point(x, y); b.Size = new Size(w, 38);
+        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = primary ? Amber : Line;
+        b.BackColor = primary ? Amber : Bg; b.ForeColor = primary ? Bg : Text;
+        b.Font = new Font("Segoe UI", 10f, primary ? FontStyle.Bold : FontStyle.Regular); b.Cursor = Cursors.Hand;
+        f.Controls.Add(b); return b;
+    }
+
+    static int RunInstallUi() {
+        bool update = File.Exists(Path.Combine(Dir, "PowerMeter.ps1"));
+        Form f = NewForm(T("عداد الكهرباء", "Power Meter"), 354);
+        NewLabel(f, T("© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة. 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa. All rights reserved. 0597192134"), 324, 20, new Font("Segoe UI", 8.5f), Muted);
+        Button lang = NewButton(f, En ? "العربية" : "English", 316, 22, 80, false);
+        lang.Height = 30; lang.Font = new Font("Segoe UI", 9f);
+        lang.Click += delegate { Toggle = true; f.Close(); };
+        NewLabel(f, update ? T("تحديث عداد الكهرباء", "Update Power Meter") : T("تثبيت عداد الكهرباء", "Install Power Meter"), 22, 36, new Font("Segoe UI", 15f, FontStyle.Bold), Text);
+        NewLabel(f, T("برنامج بسيط بيحسب سحب الكهربا وتكلفتها من أول ما يشتغل الجهاز.\n" +
+            "رح يتثبت بمجلد \"عداد الكهرباء\" بالمستندات، ويشتغل لحاله مع الويندوز، وأيقونته جنب الساعة.",
+            "Tracks your PC's power draw and what it costs.\n" +
+            "It installs in the \"" + Path.GetFileName(Dir) + "\" folder in Documents and starts with Windows. Its icon sits next to the clock.") +
+            (update ? T("\nسجلاتك وإعداداتك القديمة بتضل زي ما هي.", "\nYour logs and settings are kept.") : ""), 66, 96, f.Font, Muted);
+        NewLabel(f, T("شو نوع الجهاز؟", "What kind of device is this?"), 166, 24, new Font("Segoe UI", 10f, FontStyle.Bold), Text);
+        string guess = GuessDevice();
+        RadioButton rPc = new RadioButton(); rPc.Text = T("كمبيوتر مكتبي", "Desktop PC"); rPc.Location = new Point(En ? 24 : 216, 194); rPc.Size = new Size(180, 28); rPc.ForeColor = Text; f.Controls.Add(rPc);
+        RadioButton rLap = new RadioButton(); rLap.Text = T("لابتوب", "Laptop"); rLap.Location = new Point(En ? 216 : 24, 194); rLap.Size = new Size(180, 28); rLap.ForeColor = Text; f.Controls.Add(rLap);
+        if (guess == "Laptop") rLap.Checked = true; else rPc.Checked = true;
+        NewLabel(f, T("اللابتوب إله خيارات زيادة: حساب الشحن، صحة البطارية، وتنبيه الشحن.", "Laptops get extras: charging cost, battery health and a charge alert."), 224, 22, new Font("Segoe UI", 8.5f), Muted);
+        Label status = NewLabel(f, "", 248, 24, new Font("Segoe UI", 9.5f), Amber);
+        Button ok = NewButton(f, update ? T("تحديث", "Update") : T("تثبيت", "Install"), 24, 276, 180, true);
+        Button cancel = NewButton(f, T("إلغاء", "Cancel"), 216, 276, 180, false);
+        cancel.Click += delegate { f.Close(); };
+        bool done = false;
+        ok.Click += delegate {
+            if (done) { f.Close(); return; }
+            ok.Enabled = false; cancel.Enabled = false; lang.Enabled = false; f.UseWaitCursor = true;
+            Device = rLap.Checked ? "Laptop" : "PC"; rPc.Enabled = false; rLap.Enabled = false;
+            status.Text = T("عم يتثبت... ممكن ياخد دقيقة", "Installing... this can take a minute");
+            Thread th = new Thread(delegate() {
+                string err = DoInstall();
+                f.BeginInvoke((MethodInvoker)delegate {
+                    f.UseWaitCursor = false;
+                    if (err == null) {
+                        status.Text = T("خلص! العدّاد شغّال، وأيقونته جنب الساعة.", "Done! The meter is running next to the clock.");
+                        ok.Text = T("تمام", "OK"); ok.Enabled = true; done = true; cancel.Visible = false;
+                    } else {
+                        status.ForeColor = ColorTranslator.FromHtml("#E5553F");
+                        status.Text = T("ما زبط التثبيت: ", "Installation failed: ") + err;
+                        cancel.Enabled = true; cancel.Text = T("إغلاق", "Close");
+                    }
+                });
+            });
+            th.IsBackground = true; th.Start();
+        };
+        Application.Run(f);
+        return 0;
+    }
+
+    static int RunUninstallUi() {
+        Form f = NewForm(T("إزالة عداد الكهرباء", "Remove Power Meter"), 236);
+        NewLabel(f, T("إزالة عداد الكهرباء", "Remove Power Meter"), 22, 36, new Font("Segoe UI", 15f, FontStyle.Bold), Text);
+        NewLabel(f, T("رح يوقف العدّاد ويشيل البرنامج من الجهاز.", "This stops the meter and removes it from this PC."), 66, 26, f.Font, Muted);
+        CheckBox keep = new CheckBox(); keep.Text = T("خلّي سجلات الاستهلاك والإعدادات", "Keep the usage logs and settings"); keep.Checked = true;
+        keep.Location = new Point(24, 100); keep.Size = new Size(372, 28); keep.ForeColor = Text; f.Controls.Add(keep);
+        Label status = NewLabel(f, "", 134, 24, new Font("Segoe UI", 9.5f), Amber);
+        Button ok = NewButton(f, T("إزالة", "Remove"), 24, 176, 180, true);
+        Button cancel = NewButton(f, T("إلغاء", "Cancel"), 216, 176, 180, false);
+        cancel.Click += delegate { f.Close(); };
+        bool done = false;
+        ok.Click += delegate {
+            if (done) { f.Close(); return; }
+            ok.Enabled = false; cancel.Enabled = false;
+            string err = DoUninstall(!keep.Checked);
+            if (err == null) { status.Text = T("انشال البرنامج.", "Power Meter was removed."); ok.Text = T("تمام", "OK"); ok.Enabled = true; done = true; cancel.Visible = false; }
+            else { status.Text = T("صار خطأ: ", "Error: ") + err; cancel.Enabled = true; }
+        };
+        Application.Run(f);
+        // Uninstall.exe بيمسح حاله بعد ما يسكّر
+        if (done) {
+            string self = Application.ExecutablePath;
+            string cmd = "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + self + "\"" +
+                (keep.Checked ? "" : " & rmdir \"" + Dir + "\"");
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmd); psi.CreateNoWindow = true; psi.WindowStyle = ProcessWindowStyle.Hidden; psi.UseShellExecute = false;
+            Process.Start(psi);
+        }
+        return 0;
+    }
+
+    static int RunHidden(string exe, string args) {
+        ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+        psi.CreateNoWindow = true; psi.UseShellExecute = false; psi.WindowStyle = ProcessWindowStyle.Hidden;
+        using (Process p = Process.Start(psi)) { p.WaitForExit(180000); return p.HasExited ? p.ExitCode : -1; }
+    }
+    static string PsExe { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"); } }
+
+    static void StopMeter() {
+        RunHidden("schtasks.exe", "/end /tn \"" + TaskName + "\"");
+        RunHidden(PsExe, "-NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\"Name='powershell.exe'\\\" | Where-Object { $_.CommandLine -match 'PowerMeter\\.ps1' -and $_.CommandLine -match [regex]::Escape('" + Dir.Replace("'", "''") + "') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"");
+        Thread.Sleep(1500);
+    }
+
+    static string DoInstall() {
+        try {
+            Directory.CreateDirectory(Dir);
+            StopMeter();
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+            using (ZipArchive zip = new ZipArchive(s, ZipArchiveMode.Read)) {
+                foreach (ZipArchiveEntry e in zip.Entries) {
+                    string target = Path.GetFullPath(Path.Combine(Dir, e.FullName));
+                    if (!target.StartsWith(Path.GetFullPath(Dir), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(target); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    e.ExtractToFile(target, true);
+                }
+            }
+            File.Copy(Application.ExecutablePath, Path.Combine(Dir, "Uninstall.exe"), true);
+            string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Dir, "install.ps1") + "\" -Dir \"" + Dir + "\"";
+            if (Device == "PC" || Device == "Laptop") args += " -Device " + Device;
+            args += " -Lang " + (En ? "en" : "ar");
+            if (Test) args += " -TaskName \"" + TaskName + "\" -Test";
+            int code = RunHidden(PsExe, args);
+            if (code != 0) return T("رمز الخطأ " + code + " (التفاصيل بملف install-log.txt)", "error code " + code + " (see install-log.txt)");
+            return null;
+        } catch (Exception ex) { return ex.Message; }
+    }
+
+    static string DoUninstall(bool deleteData) {
+        try {
+            string ps = Path.Combine(Dir, "uninstall.ps1");
+            if (!File.Exists(ps)) return T("ما لقيت ملف الإزالة", "The uninstall file is missing");
+            string tmp = Path.Combine(Path.GetTempPath(), "pm_uninstall.ps1");
+            File.Copy(ps, tmp, true);
+            File.Delete(ps);
+            RunHidden(PsExe, "-NoProfile -ExecutionPolicy Bypass -File \"" + tmp + "\" -Dir \"" + Dir + "\" -TaskName \"" + TaskName + "\"" + (deleteData ? " -DeleteData" : ""));
+            try { File.Delete(tmp); } catch { }
+            return null;
+        } catch (Exception ex) { return ex.Message; }
+    }
+}
