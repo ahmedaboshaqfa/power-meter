@@ -1,0 +1,115 @@
+# Power Meter
+
+[العربية](README.md)
+
+A small Windows app that shows how many watts your PC is drawing and what it costs you per day and month. It starts with Windows and sits next to the clock.
+
+**[Download the latest release](../../releases/latest)**
+
+<p align="center"><img src="docs/img/meter-en.png" width="320" alt="Meter window: today's cost, power now, temperatures and the last 10 days"></p>
+
+The numbers in all pictures are examples.
+
+## What it shows
+
+- Today's cost and the live draw in watts, split into CPU, GPU, parts and other
+- CPU and GPU temperatures
+- Cost of the current session, the last 7 and 10 days, and the month
+- A chart of the last 10 days
+
+You set the price per kWh. A new price applies from that moment on, and earlier days keep their cost.
+
+## Daily summary
+
+A page with every day, a comparison with the same period last month, and a forecast for the full month. You can print it or export it as PDF.
+
+<p align="center"><img src="docs/img/report-en.png" width="720" alt="Daily summary with last-month comparison"></p>
+
+## Game overlay
+
+When you open a fullscreen game, a small strip shows FPS, watts, temperatures, play time and what the session cost. Clicks pass through it.
+
+<p align="center"><img src="docs/img/overlay-en.png" width="436" alt="Game overlay: FPS, watts, temperatures, play time and cost"></p>
+
+You choose its items, opacity, size and position. You can also enter your power supply's wattage and rating for a closer estimate:
+
+<p align="center"><img src="docs/img/options-en.png" width="720" alt="Overlay options and power supply settings"></p>
+
+## Desktop bar and saving mode
+
+A thin bar stays above other windows with the live draw and today's cost. Drag it anywhere.
+
+<p align="center"><img src="docs/img/bar-en.png" width="318" alt="Desktop bar"></p>
+
+Click the leaf to turn on **saving mode**: screen brightness drops to 40% and Windows switches to best power efficiency. Click again to restore everything. It turns off by itself when a game starts.
+
+## Alerts and settings
+
+Get a notification when the daily or monthly cost reaches a limit, or when the draw stays high for a minute. All settings are under the ⚙ button.
+
+<p align="center"><img src="docs/img/settings-en.png" width="680" alt="Settings menu and alerts window"></p>
+
+## On laptops
+
+- No cost is counted on battery, because nothing comes from the wall. The cost is counted while charging.
+- It shows battery health and alerts you at 80% while plugged in.
+- It learns the laptop's real draw from the battery, then uses that when you plug in.
+
+The laptop options have not been tested on a real laptop yet. If you find a problem, [open an issue](../../issues).
+
+## Install
+
+<p align="center"><img src="docs/img/setup-en.png" width="420" alt="Installer: language and device type"></p>
+
+1. Download `PowerMeter-Setup.exe` from the [releases page](../../releases/latest).
+2. Run it and accept the admin prompt. The app needs admin rights to read the CPU temperature and FPS.
+3. Click **English** at the top if needed, pick your device type, then click **Install**.
+4. Under ⚙, enter your price per kWh and check the parts list.
+
+The file is not code-signed, so Windows may show a warning first.
+
+**Update:** run the new version over the old one. Your logs and settings stay.
+
+**Uninstall:** Windows Settings, then Apps.
+
+## How accurate is it?
+
+| Part | Where the number comes from |
+|---|---|
+| CPU | The CPU's own sensor |
+| NVIDIA GPU | The card's sensor |
+| AMD or Intel GPU | A fixed estimate you can edit |
+| Screen | An estimate by model, adjusted for brightness |
+| Motherboard, RAM, drives, fans | Estimates you can edit |
+| Power supply loss | An estimate from its wattage and rating |
+
+The total is close, but it is not a wall meter reading. To check it, compare it with a plug-in watt meter and adjust the parts.
+
+## Privacy
+
+Your logs stay on your PC. The app goes online only when it detects parts, and sends the screen or laptop model to the public [ENERGY STAR](https://data.energystar.gov) data to look up its power draw.
+
+## Questions
+
+**Do I need extra hardware?** No. It uses the PC's sensors plus estimates.
+
+**Does it measure my whole home?** No, only the PC and its screen.
+
+**Can I change the currency?** Not yet. It shows Israeli shekels (ILS).
+
+**How do I change the language?** Under ⚙, then "Language / اللغة". The meter restarts itself.
+
+**Which Windows versions work?** It has been tested on Windows 11.
+
+## For developers
+
+The app is a single PowerShell 5.1 script (`PowerMeter.ps1`), and the installer is C#. To build:
+
+1. Put LibreHardwareMonitor in `LHM`, `PawnIO_setup.exe` in `PawnIO` and `PresentMon.exe` in `PresentMon`. Links are in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+2. Run `installer-src\build.ps1`.
+
+## Rights
+
+© 2026 Eng. Ahmed Abo Shaqfa, phone 0597192134. All rights reserved. See [LICENSE](LICENSE).
+
+The app uses LibreHardwareMonitor, PresentMon and PawnIO. Each keeps its own license, listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
