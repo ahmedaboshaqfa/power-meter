@@ -68,7 +68,7 @@ The laptop options have not been tested on a real laptop yet. If you find a prob
 
 The file is not code-signed, so Windows may show a warning first.
 
-**Update:** the app checks for a new version once a day and notifies you. Under ⚙, choose "Install update". Your logs and settings stay. (From version 1.1 on. If you have 1.0, run the new installer over it.)
+**Update:** the app checks for a new version once a day and notifies you, or you can check yourself under ⚙, then "Check for updates". If there is one, it downloads it and opens the installer, which removes the old version and puts the new one in its place. You choose whether to keep or delete your old logs and reports. Your settings stay. (From version 1.1 on. If you have 1.0, run the new installer over it.)
 
 **Uninstall:** Windows Settings, then Apps.
 
@@ -89,7 +89,7 @@ The total is close, but it is not a wall meter reading. To check it, compare it 
 
 Your logs stay on your PC. The app goes online in two cases only:
 - When it detects parts, it sends the screen or laptop model to the public [ENERGY STAR](https://data.energystar.gov) data to look up its power draw.
-- Once a day it asks GitHub for the latest version. Nothing about your PC is sent. You can turn this off under ⚙, then "Updates".
+- Once a day it asks GitHub for the latest version. Nothing about your PC is sent. You can turn this off under ⚙, then "About".
 
 ## Questions
 

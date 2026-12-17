@@ -20,6 +20,7 @@ static class Setup {
     static string TaskName = "PowerMeter";
     static bool Test;
     static string Device = "";   // PC / Laptop
+    static bool KeepData = true;   // بالتحديث: نخلي سجلات الاستهلاك والتقارير القديمة
 
     static bool En, DirFixed, Toggle;
     static string T(string ar, string en) { return En ? en : ar; }
@@ -60,6 +61,7 @@ static class Setup {
             else if (a.StartsWith("/task:")) { TaskName = a.Substring(6); Test = true; }
             else if (a.StartsWith("/device:")) Device = a.Substring(8);
             else if (a.StartsWith("/lang:")) { En = a.Substring(6) == "en"; langSet = true; }
+            else if (a == "/deletedata") KeepData = false;
         }
         PickDir();
         if (!langSet) En = SavedEnglish();
@@ -93,8 +95,9 @@ static class Setup {
 
     static int RunInstallUi() {
         bool update = File.Exists(Path.Combine(Dir, "PowerMeter.ps1"));
-        Form f = NewForm(T("عداد الكهرباء", "Power Meter"), 354);
-        NewLabel(f, T("© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة. 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa. All rights reserved. 0597192134"), 324, 20, new Font("Segoe UI", 8.5f), Muted);
+        int dy = update ? 34 : 0;   // بالتحديث في خانة زيادة
+        Form f = NewForm(T("عداد الكهرباء", "Power Meter"), 354 + dy);
+        NewLabel(f, T("© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة. 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa. All rights reserved. 0597192134"), 324 + dy, 20, new Font("Segoe UI", 8.5f), Muted);
         Button lang = NewButton(f, En ? "العربية" : "English", 316, 22, 80, false);
         lang.Height = 30; lang.Font = new Font("Segoe UI", 9f);
         lang.Click += delegate { Toggle = true; f.Close(); };
@@ -103,20 +106,28 @@ static class Setup {
             "رح يتثبت بمجلد \"عداد الكهرباء\" بالمستندات، ويشتغل لحاله مع الويندوز، وأيقونته جنب الساعة.",
             "Tracks your PC's power draw and what it costs.\n" +
             "It installs in the \"" + Path.GetFileName(Dir) + "\" folder in Documents and starts with Windows. Its icon sits next to the clock.") +
-            (update ? T("\nسجلاتك وإعداداتك القديمة بتضل زي ما هي.", "\nYour logs and settings are kept.") : ""), 66, 96, f.Font, Muted);
+            (update ? T("\nالنسخة القديمة بتنشال وبتنحط الجديدة مكانها، وإعداداتك بتضل.", "\nThe old version is removed and replaced. Your settings are kept.") : ""), 66, 96, f.Font, Muted);
         NewLabel(f, T("شو نوع الجهاز؟", "What kind of device is this?"), 166, 24, new Font("Segoe UI", 10f, FontStyle.Bold), Text);
         string guess = GuessDevice();
         RadioButton rPc = new RadioButton(); rPc.Text = T("كمبيوتر مكتبي", "Desktop PC"); rPc.Location = new Point(En ? 24 : 216, 194); rPc.Size = new Size(180, 28); rPc.ForeColor = Text; f.Controls.Add(rPc);
         RadioButton rLap = new RadioButton(); rLap.Text = T("لابتوب", "Laptop"); rLap.Location = new Point(En ? 216 : 24, 194); rLap.Size = new Size(180, 28); rLap.ForeColor = Text; f.Controls.Add(rLap);
         if (guess == "Laptop") rLap.Checked = true; else rPc.Checked = true;
         NewLabel(f, T("اللابتوب إله خيارات زيادة: حساب الشحن، صحة البطارية، وتنبيه الشحن.", "Laptops get extras: charging cost, battery health and a charge alert."), 224, 22, new Font("Segoe UI", 8.5f), Muted);
-        Label status = NewLabel(f, "", 248, 24, new Font("Segoe UI", 9.5f), Amber);
-        Button ok = NewButton(f, update ? T("تحديث", "Update") : T("تثبيت", "Install"), 24, 276, 180, true);
-        Button cancel = NewButton(f, T("إلغاء", "Cancel"), 216, 276, 180, false);
+        CheckBox keep = new CheckBox(); keep.Text = T("خلّي سجلات الاستهلاك والتقارير القديمة", "Keep the old usage logs and reports"); keep.Checked = true;
+        keep.Location = new Point(24, 250); keep.Size = new Size(372, 28); keep.ForeColor = Text; keep.Visible = update; f.Controls.Add(keep);
+        Label status = NewLabel(f, "", 248 + dy, 24, new Font("Segoe UI", 9.5f), Amber);
+        Button ok = NewButton(f, update ? T("تحديث", "Update") : T("تثبيت", "Install"), 24, 276 + dy, 180, true);
+        Button cancel = NewButton(f, T("إلغاء", "Cancel"), 216, 276 + dy, 180, false);
         cancel.Click += delegate { f.Close(); };
         bool done = false;
         ok.Click += delegate {
             if (done) { f.Close(); return; }
+            if (update && !keep.Checked) {
+                MessageBoxOptions mo = En ? 0 : (MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                if (MessageBox.Show(f, T("رح تنحذف كل سجلات الاستهلاك والتقارير القديمة، وما بترجع. متأكد؟", "All old usage logs and reports will be deleted for good. Are you sure?"),
+                    T("حذف التقارير", "Delete reports"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, mo) != DialogResult.Yes) return;
+            }
+            KeepData = !update || keep.Checked; keep.Enabled = false;
             ok.Enabled = false; cancel.Enabled = false; lang.Enabled = false; f.UseWaitCursor = true;
             Device = rLap.Checked ? "Laptop" : "PC"; rPc.Enabled = false; rLap.Enabled = false;
             status.Text = T("عم يتثبت... ممكن ياخد دقيقة", "Installing... this can take a minute");
@@ -183,10 +194,23 @@ static class Setup {
         Thread.Sleep(1500);
     }
 
+    // ملفات البرنامج القديمة (مش بيانات المستخدم): بتنشال قبل ما تنحط الجديدة
+    static readonly string[] OldFiles = { "PowerMeter.ps1", "open.ps1", "install.ps1", "uninstall.ps1", "PowerMeter.exe", "app-icon.png", "LICENSE", "THIRD-PARTY.txt", "show.flag", "install-log.txt", "فتح عداد الكهرباء.vbs" };
+    static readonly string[] OldDirs = { "LHM", "PawnIO", "PresentMon" };
+    static void RemoveOld() {
+        foreach (string n in OldFiles) { try { File.Delete(Path.Combine(Dir, n)); } catch { } }
+        foreach (string n in OldDirs) { try { string d = Path.Combine(Dir, n); if (Directory.Exists(d)) Directory.Delete(d, true); } catch { } }
+        if (!KeepData) {
+            foreach (string pat in new string[] { "*.csv", "*.html", "*.pdf", "game-session.json" })
+                foreach (string fl in Directory.GetFiles(Dir, pat)) { try { File.Delete(fl); } catch { } }
+        }
+    }
     static string DoInstall() {
         try {
             Directory.CreateDirectory(Dir);
             StopMeter();
+            foreach (Process pm in Process.GetProcessesByName("PresentMon")) { try { pm.Kill(); pm.WaitForExit(3000); } catch { } }
+            RemoveOld();
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             using (ZipArchive zip = new ZipArchive(s, ZipArchiveMode.Read)) {
                 foreach (ZipArchiveEntry e in zip.Entries) {

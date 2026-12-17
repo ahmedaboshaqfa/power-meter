@@ -262,15 +262,17 @@ FPS (الفريمات) => FPS
 الشاحن رجع => Charger plugged in
 رجع حساب الكهربا. => Electricity counting has resumed.
 التحديثات => Updates
-افحص هلأ => Check now
-افحص تلقائياً كل يوم => Check automatically every day
+البحث عن تحديث => Check for updates
+عم يبحث عن تحديث... => Checking for updates...
+افحص عن تحديثات كل يوم => Check for updates every day
+في إصدار جديد {0} ({1:N1} MB). بدك تنزّله وتثبّته هلأ؟ => Version {0} is available ({1:N1} MB). Download and install it now?
+العدّاد بيسكّر شوي وبيرجع لحاله، وبتقدر تختار تخلي تقاريرك أو تحذفها. => The meter closes briefly and comes back by itself. You can keep or delete your reports.
 تثبيت التحديث {0}... => Install update {0}...
 تثبيت التحديث => Install update
 في تحديث جديد {0} => Update {0} is available
-من الإعدادات ⚙ اختار «تثبيت التحديث». سجلاتك وإعداداتك بتضل. => Under ⚙, choose "Install update". Your logs and settings are kept.
+من الإعدادات ⚙ اختار «تثبيت التحديث». => Under ⚙, choose "Install update".
 ما قدرت أوصل لـ GitHub. تأكد من الإنترنت. => Couldn't reach GitHub. Check your internet connection.
 عندك آخر إصدار ({0}). => You have the latest version ({0}).
-رح أنزّل التحديث {0} ({1:N1} MB) من GitHub وأفتح ملف التثبيت. العدّاد بيسكّر شوي وبيرجع لحاله. => Update {0} ({1:N1} MB) will be downloaded from GitHub and its installer opened. The meter closes briefly and comes back by itself.
 عم ينزل التحديث... => Downloading the update...
 ما زبط تنزيل التحديث. جرّب كمان شوي. => The update didn't download. Try again in a while.
 جميع الحقوق محفوظة => All rights reserved
@@ -2904,9 +2906,9 @@ function Start-UpdateSetup([string]$exe) { Start-Process $exe -ArgumentList "`"/
 function Install-Update {
     $nu = $script:UpdNew; if (-not $nu -or $script:UpdDl) { return }
     $opt = if ($IsRtl) { [System.Windows.Forms.MessageBoxOptions]::RtlReading -bor [System.Windows.Forms.MessageBoxOptions]::RightAlign } else { [System.Windows.Forms.MessageBoxOptions]0 }
-    $msg = (L "رح أنزّل التحديث {0} ({1:N1} MB) من GitHub وأفتح ملف التثبيت. العدّاد بيسكّر شوي وبيرجع لحاله.") -f ($nu.Tag -replace '^[vV]', ''), ($nu.Size / 1MB)
-    $ans = [System.Windows.Forms.MessageBox]::Show($msg, (L "تثبيت التحديث"), [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information, [System.Windows.Forms.MessageBoxDefaultButton]::Button1, $opt)
-    if ($ans -eq [System.Windows.Forms.DialogResult]::OK) { Start-UpdateDownload }
+    $msg = ((L "في إصدار جديد {0} ({1:N1} MB). بدك تنزّله وتثبّته هلأ؟") -f ($nu.Tag -replace '^[vV]', ''), ($nu.Size / 1MB)) + "`n`n" + (L "العدّاد بيسكّر شوي وبيرجع لحاله، وبتقدر تختار تخلي تقاريرك أو تحذفها.")
+    $ans = [System.Windows.Forms.MessageBox]::Show($msg, (L "تثبيت التحديث"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information, [System.Windows.Forms.MessageBoxDefaultButton]::Button1, $opt)
+    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { Start-UpdateDownload }
 }
 function Test-Update {   # بالتايمر: الفحص اليومي، ونتيجة الفحص والتنزيل
     if ($script:UpdCfg.On -and -not $script:UpdJob -and ((Get-Date) - $script:UpdAt).TotalHours -ge 24) { Start-UpdateCheck $false }
@@ -2918,9 +2920,10 @@ function Test-Update {   # بالتايمر: الفحص اليومي، ونتي�
             $nv = Get-TagVersion $res.Tag; $cv = Get-TagVersion $AppVersion
             if ($nv -and $cv -and $nv -gt $cv -and $res.Url) {
                 $script:UpdNew = $res
-                if ($man -or $script:UpdCfg.Seen -ne $res.Tag) {
+                if ($man) { $script:UpdCfg.Seen = $res.Tag; Save-Settings; Install-Update }   # البحث باليد: بيسأل وبينزّل على طول
+                elseif ($script:UpdCfg.Seen -ne $res.Tag) {
                     $script:UpdCfg.Seen = $res.Tag; Save-Settings
-                    $Notifier.Show(10000, ((L "في تحديث جديد {0}") -f ($res.Tag -replace '^[vV]', '')), (L "من الإعدادات ⚙ اختار «تثبيت التحديث». سجلاتك وإعداداتك بتضل."), "Info")
+                    $Notifier.Show(10000, ((L "في تحديث جديد {0}") -f ($res.Tag -replace '^[vV]', '')), (L "من الإعدادات ⚙ اختار «تثبيت التحديث»."), "Info")
                 }
             } else {
                 $script:UpdNew = $null
@@ -2935,12 +2938,10 @@ function Test-Update {   # بالتايمر: الفحص اليومي، ونتي�
         else { $Notifier.Show(5000, (L "تثبيت التحديث"), (L "ما زبط تنزيل التحديث. جرّب كمان شوي."), [System.Windows.Forms.ToolTipIcon]::Warning) }
     }
 }
-$smUpd = New-Object System.Windows.Forms.ToolStripMenuItem((L "التحديثات"))
-$suNow = $smUpd.DropDownItems.Add((L "افحص هلأ")); $suNow.Add_Click({ Start-UpdateCheck $true })
-$suAuto = New-Object System.Windows.Forms.ToolStripMenuItem((L "افحص تلقائياً كل يوم")); [void]$smUpd.DropDownItems.Add($suAuto)
-$suAuto.Add_Click({ $script:UpdCfg.On = -not $script:UpdCfg.On; Save-Settings })
-Set-DarkMenu $smUpd.DropDown
-[void]$setMenu.Items.Add($smUpd)
+# البحث عن تحديث: بقائمة ⚙ وقائمة الأيقونة ونافذة «عن البرنامج»
+$smUpdNow = New-Object System.Windows.Forms.ToolStripMenuItem((L "البحث عن تحديث")); [void]$setMenu.Items.Add($smUpdNow)
+$miUpdNow = New-Object System.Windows.Forms.ToolStripMenuItem((L "البحث عن تحديث")); $menu.Items.Insert([math]::Max(0, $menu.Items.Count - 1), $miUpdNow)
+$smUpdNow.Add_Click({ Start-UpdateCheck $true }); $miUpdNow.Add_Click({ Start-UpdateCheck $true })
 # بند التثبيت بيطلع فوق بالقائمتين بس لما يكون في تحديث
 $smUpdGo = New-Object System.Windows.Forms.ToolStripMenuItem(""); $smUpdGo.ForeColor = $C.Amber; $setMenu.Items.Insert(0, $smUpdGo)
 $miUpdGo = New-Object System.Windows.Forms.ToolStripMenuItem(""); $miUpdGo.ForeColor = $C.Amber; $menu.Items.Insert(0, $miUpdGo)
@@ -2949,7 +2950,8 @@ foreach ($mn in $setMenu, $menu) {
     $mn.Add_Opening({
         $txt = if ($script:UpdNew) { (L "تثبيت التحديث {0}...") -f ($script:UpdNew.Tag -replace '^[vV]', '') } else { "" }
         foreach ($gi in $smUpdGo, $miUpdGo) { $gi.Text = $txt; $gi.Visible = [bool]$script:UpdNew }
-        $suAuto.Checked = [bool]$script:UpdCfg.On
+        $busy = [bool]($script:UpdJob -or $script:UpdDl)
+        foreach ($gi in $smUpdNow, $miUpdNow) { $gi.Enabled = -not $busy; $gi.Text = if ($busy) { (L "عم يبحث عن تحديث...") } else { (L "البحث عن تحديث") } }
     })
 }
 $smBright = New-Object System.Windows.Forms.ToolStripMenuItem((L "السحب حسب سطوع الشاشة")); [void]$setMenu.Items.Add($smBright)
@@ -3084,7 +3086,7 @@ function Show-AboutDialog {
     $dlg.FormBorderStyle = "FixedToolWindow"; $dlg.StartPosition = "Manual"; $dlg.TopMost = $true; $dlg.ShowInTaskbar = $false
     $dlg.BackColor = $C.Bg; $dlg.ForeColor = $C.Text; $dlg.Font = $F.Label
     $dlg.RightToLeft = $RtlFlag; $dlg.RightToLeftLayout = $IsRtl
-    $dlg.ClientSize = New-Object System.Drawing.Size(336, 238)
+    $dlg.ClientSize = New-Object System.Drawing.Size(336, 280)
     $dlg.Location = New-Object System.Drawing.Point([math]::Max(0, $form.Left - 346), [math]::Max(0, $form.Top))
     $dlg.Add_HandleCreated({ try { $v = 1; [void][PMNative]::DwmSetWindowAttribute($this.Handle, 20, [ref]$v, 4) } catch {} })
     $dlg.Controls.Add((New-DlgLabel (L "عدّاد الكهرباء") 16 14 200 26 $C.Amber $F.Title))
@@ -3094,7 +3096,17 @@ function Show-AboutDialog {
     $dlg.Controls.Add((New-DlgLabel ((L "الجوال: {0}") -f $OwnerPhone) 16 120 304 22 $C.Text $F.Label))
     $dlg.Controls.Add((New-DlgLabel (L "بيستعمل LibreHardwareMonitor و PresentMon و PawnIO، وحقوقهم لأصحابهم.") 16 150 304 36 $C.Muted $F.Small))
     $btnOk = New-Object System.Windows.Forms.Button
-    $btnOk.Text = (L "إغلاق"); $btnOk.Font = $F.Label; $btnOk.Size = New-Object System.Drawing.Size(90, 32); $btnOk.Location = New-Object System.Drawing.Point(16, 194)
+    $chkUpd = New-Object System.Windows.Forms.CheckBox
+    $chkUpd.Text = (L "افحص عن تحديثات كل يوم"); $chkUpd.Checked = [bool]$script:UpdCfg.On; $chkUpd.Font = $F.Label; $chkUpd.ForeColor = $C.Text
+    $chkUpd.Location = New-Object System.Drawing.Point(16, 192); $chkUpd.Size = New-Object System.Drawing.Size(304, 26)
+    $chkUpd.Add_CheckedChanged({ $script:UpdCfg.On = $this.Checked; Save-Settings })
+    $dlg.Controls.Add($chkUpd)
+    $btnUpd = New-Object System.Windows.Forms.Button
+    $btnUpd.Text = (L "البحث عن تحديث"); $btnUpd.Font = $F.Label; $btnUpd.Size = New-Object System.Drawing.Size(150, 32); $btnUpd.Location = New-Object System.Drawing.Point(16, 232)
+    Set-FlatButton $btnUpd $C.Amber $C.Bg $C.Amber
+    $btnUpd.Add_Click({ $script:AboutDialog.Close(); Start-UpdateCheck $true })
+    $dlg.Controls.Add($btnUpd)
+    $btnOk.Text = (L "إغلاق"); $btnOk.Font = $F.Label; $btnOk.Size = New-Object System.Drawing.Size(90, 32); $btnOk.Location = New-Object System.Drawing.Point(230, 232)
     Set-FlatButton $btnOk $C.Text $C.Bg $C.Line
     $btnOk.Add_Click({ $script:AboutDialog.Close() })
     $dlg.Controls.Add($btnOk); $dlg.AcceptButton = $btnOk; $dlg.CancelButton = $btnOk
