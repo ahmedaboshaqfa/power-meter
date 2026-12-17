@@ -257,6 +257,22 @@ FPS (الفريمات) => FPS
 ماوس وكيبورد => Mouse and keyboard
 عن البرنامج => About
 م. أحمد أبو شقفة => Eng. Ahmed Abo Shaqfa
+الشاحن انفصل => Charger unplugged
+الجهاز عالبطارية، فوقف حساب الكهربا لحد ما ترجع تشبك الشاحن. => Running on battery, so electricity is not counted until you plug the charger back in.
+الشاحن رجع => Charger plugged in
+رجع حساب الكهربا. => Electricity counting has resumed.
+التحديثات => Updates
+افحص هلأ => Check now
+افحص تلقائياً كل يوم => Check automatically every day
+تثبيت التحديث {0}... => Install update {0}...
+تثبيت التحديث => Install update
+في تحديث جديد {0} => Update {0} is available
+من الإعدادات ⚙ اختار «تثبيت التحديث». سجلاتك وإعداداتك بتضل. => Under ⚙, choose "Install update". Your logs and settings are kept.
+ما قدرت أوصل لـ GitHub. تأكد من الإنترنت. => Couldn't reach GitHub. Check your internet connection.
+عندك آخر إصدار ({0}). => You have the latest version ({0}).
+رح أنزّل التحديث {0} ({1:N1} MB) من GitHub وأفتح ملف التثبيت. العدّاد بيسكّر شوي وبيرجع لحاله. => Update {0} ({1:N1} MB) will be downloaded from GitHub and its installer opened. The meter closes briefly and comes back by itself.
+عم ينزل التحديث... => Downloading the update...
+ما زبط تنزيل التحديث. جرّب كمان شوي. => The update didn't download. Try again in a while.
 جميع الحقوق محفوظة => All rights reserved
 الجوال: {0} => Phone: {0}
 الإصدار {0} => Version {0}
@@ -274,7 +290,7 @@ function Get-PartLabel([string]$nm) {
 }
 $Currency = L $CsvCurrency
 # صاحب البرنامج والحقوق
-$AppVersion = "1.0"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
+$AppVersion = "1.1"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
 
 # نسخة وحدة بس من البرنامج حتى ما ينحسب الاستهلاك مرتين
 $created = $false
@@ -332,6 +348,8 @@ $script:BarPos = ""           # "x,y" أو فاضي = تحت يمين
 $script:OvCfg = [pscustomobject]@{ Opacity = 88; NoBg = $false; Size = "M"; Items = "F,W,G,C,T,P"; Colors = $true; FpsAdded = $true }
 # التنبيهات: حد تكلفة اليوم، حد تكلفة الشهر، وحد السحب (لما يضل فوقه دقيقة)
 $script:Alerts  = [pscustomobject]@{ DayOn = $true; DayLimit = 20.0; MonthOn = $false; MonthLimit = 500.0; WattOn = $true; WattLimit = 200.0; BatOn = $true; BatLimit = 80.0; DayNotified = ""; MonthNotified = "" }
+# التحديثات: الفحص اليومي، وآخر إصدار طلعله إشعار
+$script:UpdCfg = [pscustomobject]@{ On = $true; Seen = "" }
 if (Test-Path $SettingsPath) {
     try {
         $cfg = Get-Content $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -364,6 +382,7 @@ if (Test-Path $SettingsPath) {
         if ($names -contains 'BrightOn') { $script:BrightOn = [bool]$cfg.BrightOn }
         if ($names -contains 'Bar') { $script:BarOn = [bool]$cfg.Bar }
         if ($names -contains 'Eco' -and $cfg.Eco) { foreach ($ek in 'On', 'Ext', 'Panel', 'Scheme', 'ModeAC', 'ModeDC') { if ($cfg.Eco.PSObject.Properties.Name -contains $ek) { $script:Eco.$ek = $cfg.Eco.$ek } } }
+        if ($names -contains 'Update' -and $cfg.Update) { foreach ($uk in 'On', 'Seen') { if ($cfg.Update.PSObject.Properties.Name -contains $uk) { $script:UpdCfg.$uk = $cfg.Update.$uk } } }
         if ($names -contains 'BarPos') { $script:BarPos = [string]$cfg.BarPos }
         if ($names -contains 'OverlayPos' -and $cfg.OverlayPos -in 'TL','TR','BL','BR') { $script:OverlayPos = [string]$cfg.OverlayPos }
     } catch {}
@@ -392,6 +411,7 @@ function Save-Settings {
         Eco         = $script:Eco
         Overlay     = $script:OvCfg
         Alerts      = $script:Alerts
+        Update      = $script:UpdCfg
     }
     try { [IO.File]::WriteAllText($SettingsPath, (ConvertTo-Json $o -Depth 4), $Utf8Bom) } catch {}
 }
@@ -463,12 +483,17 @@ function Get-BatteryCaps {
     } catch { $script:BatCaps = $null }
     $script:BatCaps
 }
-# @{ Discharging; Charging; Online; DisW; ChgW; Pct } أو $null إذا ما في بطارية
+# الويندوز بيعرف فوراً إذا الشاحن موصول: Online / Offline / Unknown
+function Get-LineStatus { try { [string][System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus } catch { "Unknown" } }
+function Get-BatStatusRaw { @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction Stop) }
+# @{ Offline; Discharging; Charging; Online; DisW; ChgW; Pct } أو $null إذا ما في بطارية
+# Offline = الشاحن مفصول. ما بنستنى قوة التفريغ، لأن في لابتوبات بتتأخر فيها أو ما بتعطيها
 function Read-Battery {
     if (-not ($script:IsLaptop -and $script:HasBattery)) { return $null }
+    $line = Get-LineStatus
     try {
-        $bs = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction Stop)
-        if (-not $bs.Count) { return $null }
+        $bs = @(Get-BatStatusRaw)
+        if (-not $bs.Count) { throw "no BatteryStatus" }
         $caps = Get-BatteryCaps
         $rem = ($bs | Measure-Object RemainingCapacity -Sum).Sum
         $pct = if ($caps -and $caps.Full -gt 0) { [math]::Min(100, 100.0 * $rem / $caps.Full) } else { $null }
@@ -479,12 +504,20 @@ function Read-Battery {
             Discharging = [bool]$dis.Count
             Charging    = [bool]$chg.Count
             ChgFlag     = [bool](@($bs | Where-Object { $_.Charging }).Count)   # بيشحن، حتى لو الويندوز ما أعطى قوة الشحن
-            Online      = [bool](@($bs | Where-Object { $_.PowerOnline }).Count)
+            Online      = $(if ($line -eq 'Online') { $true } elseif ($line -eq 'Offline') { $false } else { [bool](@($bs | Where-Object { $_.PowerOnline }).Count) })
+            Offline     = $(if ($line -eq 'Offline') { $true } elseif ($line -eq 'Online') { $false } else { $dis.Count -gt 0 -and -not @($bs | Where-Object { $_.PowerOnline }).Count })
             DisW        = $(if ($dis.Count) { ($dis | Measure-Object DischargeRate -Sum).Sum / 1000.0 } else { 0.0 })
             ChgW        = $(if ($chg.Count) { ($chg | Measure-Object ChargeRate -Sum).Sum / 1000.0 } else { 0.0 })
             Pct         = $pct
         }
     } catch {}
+    # لابتوب ما بيعطي BatteryStatus: منكتفي بحالة الشاحن ونسبة البطارية من الويندوز
+    if ($line -eq 'Online' -or $line -eq 'Offline') {
+        $pw = [System.Windows.Forms.SystemInformation]::PowerStatus
+        $pc = if ($pw.BatteryLifePercent -ge 0 -and $pw.BatteryLifePercent -le 1) { 100.0 * $pw.BatteryLifePercent } else { $null }
+        $off = ($line -eq 'Offline')
+        return @{ Offline = $off; Discharging = $off; Charging = $false; ChgFlag = ((-not $off) -and ([int]$pw.BatteryChargeStatus -band 8)); Online = (-not $off); DisW = 0.0; ChgW = 0.0; Pct = $pc }
+    }
     $null
 }
 # ---------- كفاءة الباور سبلاي حسب الحمل (كمبيوتر بس) ----------
@@ -1970,6 +2003,7 @@ function Set-TrayIconPromoted {
 $script:Last = [Diagnostics.Stopwatch]::StartNew()
 $script:LastSave = [Diagnostics.Stopwatch]::StartNew()
 $script:GpuTemp = $null
+$script:WasOnBat = $null; $script:ChgNoteAt = [datetime]::MinValue
 
 function Update-Meter {
     $dt = $script:Last.Elapsed.TotalSeconds; $script:Last.Restart()
@@ -1984,16 +2018,32 @@ function Update-Meter {
     $bat = Read-Battery
     $script:Bat = $bat
     $monD = Get-MonitorDelta
-    $onBat = $bat -and $bat.Discharging -and $bat.DisW -gt 0 -and -not $bat.Online   # موصول وبيفرّغ = شاحن ضعيف، مش عالبطارية
+    $onBat = [bool]($bat -and $bat.Offline)   # الشاحن مفصول. (موصول وبيفرّغ = شاحن ضعيف، وبينحسب)
+    if ($bat) {
+        if ($null -ne $script:WasOnBat -and $onBat -ne $script:WasOnBat -and ((Get-Date) - $script:ChgNoteAt).TotalSeconds -ge 20) {
+            $script:ChgNoteAt = Get-Date
+            try {
+                if ($onBat) { $Notifier.Show(4000, (L "الشاحن انفصل"), (L "الجهاز عالبطارية، فوقف حساب الكهربا لحد ما ترجع تشبك الشاحن."), "Info") }
+                else { $Notifier.Show(4000, (L "الشاحن رجع"), (L "رجع حساب الكهربا."), "Info") }
+            } catch {}
+        }
+        $script:WasOnBat = $onBat
+    } else { $script:WasOnBat = $null }
     $chgGuess = $false
     if (-not $onBat) { $script:BatSince = $null }
     $chgW = 0.0
     if ($onBat) {
         # لابتوب عالبطارية: السحب مقاس بالزبط، بس ما في كهربا من الحيط هلأ (بتندفع لما تشحن)
         $itemsNow = 0.0
-        $restNow = [math]::Max(0.0, $bat.DisW - $measured)
-        $nowW = [math]::Max($bat.DisW, $measured)
-        Update-BatCal $bat.DisW $measured ($null -ne $cpu) ([bool]$gpu) $dt
+        if ($bat.DisW -gt 0) {
+            $restNow = [math]::Max(0.0, $bat.DisW - $measured)
+            $nowW = [math]::Max($bat.DisW, $measured)
+            Update-BatCal $bat.DisW $measured ($null -ne $cpu) ([bool]$gpu) $dt
+        } else {
+            # قوة التفريغ لسا ما وصلت (أول ثواني بعد الفصل): السحب تقدير، والتكلفة صفر برضه
+            $restNow = Get-LaptopInner ($null -ne $cpu) ([bool]$gpu)
+            $nowW = $measured + $restNow
+        }
     } elseif ($bat) {
         # لابتوب عالشاحن: (المعالج والكرت + باقي اللابتوب + شحن البطارية) وخسارة الشاحن عليهم
         $inner = Get-LaptopInner ($null -ne $cpu) ([bool]$gpu)
@@ -2814,6 +2864,94 @@ foreach ($dv in @(@("PC", (L "كمبيوتر مكتبي")), @("Laptop", (L "لا
 }
 Set-DarkMenu $smDev.DropDown
 [void]$setMenu.Items.Add($smLang); [void]$setMenu.Items.Add($smDev)
+# ---------- التحديثات: مرة باليوم منسأل GitHub عن آخر إصدار ----------
+$UpdateApi = "https://api.github.com/repos/ahmedaboshaqfa/power-meter/releases/latest"
+$script:UpdNew = $null; $script:UpdJob = $null; $script:UpdDl = $null; $script:UpdManual = $false
+$script:UpdAt = (Get-Date).AddHours(-24).AddSeconds(90)   # أول فحص بعد دقيقة ونص من التشغيل
+Get-ChildItem $env:TEMP -Filter "PowerMeter-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+function Get-TagVersion([string]$tag) { $v = $null; if ([version]::TryParse(($tag -replace '^[vV]', ''), [ref]$v)) { $v } else { $null } }
+function Start-Bg([scriptblock]$sb, [object[]]$argv) {   # بيشتغل بالخلفية عشان النافذة ما تعلق
+    $ps = [powershell]::Create(); [void]$ps.AddScript($sb); foreach ($a in $argv) { [void]$ps.AddArgument($a) }
+    @{ Ps = $ps; H = $ps.BeginInvoke() }
+}
+function Get-BgResult($j) { $r = $null; try { $r = @($j.Ps.EndInvoke($j.H))[0] } catch {}; $j.Ps.Dispose(); $r }
+function Start-UpdateCheck([bool]$manual) {
+    if ($script:UpdJob) { return }
+    $script:UpdManual = $manual; $script:UpdAt = Get-Date
+    $script:UpdJob = Start-Bg {
+        param($url)
+        $ErrorActionPreference = 'Stop'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r = Invoke-RestMethod $url -Headers @{ 'User-Agent' = 'PowerMeter' } -TimeoutSec 15 -ErrorAction Stop
+        $a = @($r.assets | Where-Object { $_.name -like '*.exe' })[0]
+        [pscustomobject]@{ Tag = [string]$r.tag_name; Url = [string]$a.browser_download_url; Size = [double]$a.size; Sha = ([string]$a.digest -replace '^sha256:', '') }
+    } @($UpdateApi)
+}
+function Start-UpdateDownload {
+    $nu = $script:UpdNew; if (-not $nu -or $script:UpdDl) { return }
+    $path = Join-Path $env:TEMP ("PowerMeter-Setup-" + ($nu.Tag -replace '^[vV]', '') + ".exe")
+    $script:UpdDl = Start-Bg {
+        param($url, $out, $sha)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'PowerMeter'; $wc.DownloadFile($url, $out); $wc.Dispose()
+        if ($sha -and (Get-FileHash $out -Algorithm SHA256).Hash -ne $sha) { Remove-Item $out -Force; throw "bad hash" }   # الملف لازم يطابق اللي على GitHub
+        $out
+    } @($nu.Url, $path, $nu.Sha)
+    $Notifier.Show(3000, (L "تثبيت التحديث"), (L "عم ينزل التحديث..."), "Info")
+}
+# ملف التثبيت بيوقف العدّاد، بيحدّث، وبيرجّع يشغّله
+function Start-UpdateSetup([string]$exe) { Start-Process $exe -ArgumentList "`"/dir:$Dir`"", "/lang:$($script:Lang)" }
+function Install-Update {
+    $nu = $script:UpdNew; if (-not $nu -or $script:UpdDl) { return }
+    $opt = if ($IsRtl) { [System.Windows.Forms.MessageBoxOptions]::RtlReading -bor [System.Windows.Forms.MessageBoxOptions]::RightAlign } else { [System.Windows.Forms.MessageBoxOptions]0 }
+    $msg = (L "رح أنزّل التحديث {0} ({1:N1} MB) من GitHub وأفتح ملف التثبيت. العدّاد بيسكّر شوي وبيرجع لحاله.") -f ($nu.Tag -replace '^[vV]', ''), ($nu.Size / 1MB)
+    $ans = [System.Windows.Forms.MessageBox]::Show($msg, (L "تثبيت التحديث"), [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information, [System.Windows.Forms.MessageBoxDefaultButton]::Button1, $opt)
+    if ($ans -eq [System.Windows.Forms.DialogResult]::OK) { Start-UpdateDownload }
+}
+function Test-Update {   # بالتايمر: الفحص اليومي، ونتيجة الفحص والتنزيل
+    if ($script:UpdCfg.On -and -not $script:UpdJob -and ((Get-Date) - $script:UpdAt).TotalHours -ge 24) { Start-UpdateCheck $false }
+    $j = $script:UpdJob
+    if ($j -and $j.H.IsCompleted) {
+        $script:UpdJob = $null; $res = Get-BgResult $j; $man = $script:UpdManual
+        if (-not $res -or -not $res.Tag) { if ($man) { $Notifier.Show(5000, (L "التحديثات"), (L "ما قدرت أوصل لـ GitHub. تأكد من الإنترنت."), [System.Windows.Forms.ToolTipIcon]::Warning) } }
+        else {
+            $nv = Get-TagVersion $res.Tag; $cv = Get-TagVersion $AppVersion
+            if ($nv -and $cv -and $nv -gt $cv -and $res.Url) {
+                $script:UpdNew = $res
+                if ($man -or $script:UpdCfg.Seen -ne $res.Tag) {
+                    $script:UpdCfg.Seen = $res.Tag; Save-Settings
+                    $Notifier.Show(10000, ((L "في تحديث جديد {0}") -f ($res.Tag -replace '^[vV]', '')), (L "من الإعدادات ⚙ اختار «تثبيت التحديث». سجلاتك وإعداداتك بتضل."), "Info")
+                }
+            } else {
+                $script:UpdNew = $null
+                if ($man) { $Notifier.Show(5000, (L "التحديثات"), ((L "عندك آخر إصدار ({0}).") -f $AppVersion), "Info") }
+            }
+        }
+    }
+    $d = $script:UpdDl
+    if ($d -and $d.H.IsCompleted) {
+        $script:UpdDl = $null; $exe = Get-BgResult $d
+        if ($exe -and (Test-Path $exe)) { Start-UpdateSetup $exe }
+        else { $Notifier.Show(5000, (L "تثبيت التحديث"), (L "ما زبط تنزيل التحديث. جرّب كمان شوي."), [System.Windows.Forms.ToolTipIcon]::Warning) }
+    }
+}
+$smUpd = New-Object System.Windows.Forms.ToolStripMenuItem((L "التحديثات"))
+$suNow = $smUpd.DropDownItems.Add((L "افحص هلأ")); $suNow.Add_Click({ Start-UpdateCheck $true })
+$suAuto = New-Object System.Windows.Forms.ToolStripMenuItem((L "افحص تلقائياً كل يوم")); [void]$smUpd.DropDownItems.Add($suAuto)
+$suAuto.Add_Click({ $script:UpdCfg.On = -not $script:UpdCfg.On; Save-Settings })
+Set-DarkMenu $smUpd.DropDown
+[void]$setMenu.Items.Add($smUpd)
+# بند التثبيت بيطلع فوق بالقائمتين بس لما يكون في تحديث
+$smUpdGo = New-Object System.Windows.Forms.ToolStripMenuItem(""); $smUpdGo.ForeColor = $C.Amber; $setMenu.Items.Insert(0, $smUpdGo)
+$miUpdGo = New-Object System.Windows.Forms.ToolStripMenuItem(""); $miUpdGo.ForeColor = $C.Amber; $menu.Items.Insert(0, $miUpdGo)
+$smUpdGo.Add_Click({ Install-Update }); $miUpdGo.Add_Click({ Install-Update })
+foreach ($mn in $setMenu, $menu) {
+    $mn.Add_Opening({
+        $txt = if ($script:UpdNew) { (L "تثبيت التحديث {0}...") -f ($script:UpdNew.Tag -replace '^[vV]', '') } else { "" }
+        foreach ($gi in $smUpdGo, $miUpdGo) { $gi.Text = $txt; $gi.Visible = [bool]$script:UpdNew }
+        $suAuto.Checked = [bool]$script:UpdCfg.On
+    })
+}
 $smBright = New-Object System.Windows.Forms.ToolStripMenuItem((L "السحب حسب سطوع الشاشة")); [void]$setMenu.Items.Add($smBright)
 $smBright.Add_Click({ $script:BrightOn = -not $script:BrightOn; Save-Settings; $form.Invalidate() })
 $setMenu.Add_Opening({
@@ -2974,6 +3112,7 @@ $timer.Interval = 2000
 $timer.Add_Tick({
     if (Test-Path $ShowFlag) { Remove-Item $ShowFlag -ErrorAction SilentlyContinue; Show-Meter }
     $eof = Join-Path $Dir "eco-off.flag"; if (Test-Path $eof) { [void](Disable-Eco); Remove-Item $eof -ErrorAction SilentlyContinue }   # من برنامج الإزالة
+    try { Test-Update } catch {}
     $tbf = Join-Path $Dir "test-balloon.flag"; if (Test-Path $tbf) { Remove-Item $tbf -ErrorAction SilentlyContinue; $Notifier.Show(6000, (L "تجربة إشعار"), (L "هيك بتطلع إشعارات العدّاد."), "Info") }
     Update-Meter
     $script:Ticks++

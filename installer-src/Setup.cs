@@ -11,7 +11,7 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("عداد الكهرباء")]
 [assembly: AssemblyCompany("م. أحمد أبو شقفة")]
 [assembly: AssemblyCopyright("© 2026 م. أحمد أبو شقفة، 0597192134. جميع الحقوق محفوظة")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class Setup {
     static readonly Color Bg = ColorTranslator.FromHtml("#1B2529"), Text = ColorTranslator.FromHtml("#E9EDE6"),

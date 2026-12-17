@@ -51,7 +51,7 @@ Get a notification when the daily or monthly cost reaches a limit, or when the d
 
 ## On laptops
 
-- No cost is counted on battery, because nothing comes from the wall. The cost is counted while charging.
+- The moment you unplug the charger, counting stops and you get a notification, because the power now comes from the battery. Plug it back in and counting resumes, including the charging cost.
 - It shows battery health and alerts you at 80% while plugged in.
 - It learns the laptop's real draw from the battery, then uses that when you plug in.
 
@@ -68,7 +68,7 @@ The laptop options have not been tested on a real laptop yet. If you find a prob
 
 The file is not code-signed, so Windows may show a warning first.
 
-**Update:** run the new version over the old one. Your logs and settings stay.
+**Update:** the app checks for a new version once a day and notifies you. Under ⚙, choose "Install update". Your logs and settings stay. (From version 1.1 on. If you have 1.0, run the new installer over it.)
 
 **Uninstall:** Windows Settings, then Apps.
 
@@ -87,7 +87,9 @@ The total is close, but it is not a wall meter reading. To check it, compare it 
 
 ## Privacy
 
-Your logs stay on your PC. The app goes online only when it detects parts, and sends the screen or laptop model to the public [ENERGY STAR](https://data.energystar.gov) data to look up its power draw.
+Your logs stay on your PC. The app goes online in two cases only:
+- When it detects parts, it sends the screen or laptop model to the public [ENERGY STAR](https://data.energystar.gov) data to look up its power draw.
+- Once a day it asks GitHub for the latest version. Nothing about your PC is sent. You can turn this off under ⚙, then "Updates".
 
 ## Questions
 

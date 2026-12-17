@@ -6,7 +6,7 @@ using System.Reflection;
 [assembly: AssemblyProduct("عداد الكهرباء")]
 [assembly: AssemblyCompany("م. أحمد أبو شقفة")]
 [assembly: AssemblyCopyright("© 2026 م. أحمد أبو شقفة، 0597192134. جميع الحقوق محفوظة")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 // بيفتح نافذة العدّاد، وإذا مش شغّال بيشغّله
 static class Launcher {
     static void Main() {
