@@ -257,6 +257,16 @@ FPS (الفريمات) => FPS
 ماوس وكيبورد => Mouse and keyboard
 عن البرنامج => About
 م. أحمد أبو شقفة => Eng. Ahmed Abo Shaqfa
+المعالج: {0} => CPU: {0}
+الكرت: {0} => Graphics: {0}
+{0}، من {1} => {0}, from {1}
+عدّاد الويندوز => the Windows counter
+حسّاس المعالج => the CPU sensor
+درايفر NVIDIA => the NVIDIA driver
+حسّاس الكرت => the card sensor
+{0}، تقديري (من قطع الجهاز) => {0}, estimated (PC parts)
+ما انقرأ => no reading
+كرت المعالج المدمج => integrated graphics
 الشاحن انفصل => Charger unplugged
 الجهاز عالبطارية، فوقف حساب الكهربا لحد ما ترجع تشبك الشاحن. => Running on battery, so electricity is not counted until you plug the charger back in.
 الشاحن رجع => Charger plugged in
@@ -419,6 +429,21 @@ function Save-Settings {
 }
 
 # ---------- مصادر القراءة ----------
+# ---------- نوع المعالج والكرت: كل نوع بيتقرا بطريقته وبأسماء حسّاساته بس ----------
+$CpuVendor = 'Other'; $CpuName = ''
+try {
+    $pr0 = @(Get-CimInstance Win32_Processor -ErrorAction Stop)[0]
+    $CpuName = (([string]$pr0.Name) -replace '\((R|TM)\)|CPU|Processor|\d+-Core|@.*$|^\s*\d+(st|nd|rd|th) Gen ', '' -replace '\s+', ' ').Trim()
+    $CpuVendor = if ([string]$pr0.Manufacturer -match 'Intel') { 'Intel' } elseif ([string]$pr0.Manufacturer -match 'AMD') { 'AMD' } else { 'Other' }
+} catch {}
+# أسماء حسّاسات LibreHardwareMonitor لكل نوع (بالترتيب). Other = ما بنعرف أسماءه، منكتفي بأعلى حرارة نواة
+$CpuSensors = @{
+    Intel = @{ Temp = @('CPU Package', 'Core Max', 'Core Average'); Power = @('CPU Package') }
+    AMD   = @{ Temp = @('Core (Tdie)', 'Core (Tctl/Tdie)', 'CCDs Max (Tdie)', 'Core (Tctl)'); Power = @('Package') }   # Tdie الحقيقية، Tctl ممكن فيها إزاحة
+    Other = @{ Temp = @(); Power = @('Package', 'CPU Package') }
+}
+$GpuSensors = @{ AMD = @{ Power = @('GPU Package', 'GPU PPT', 'GPU Power'); Temp = @('GPU Core', 'GPU Hot Spot'); Load = @('GPU Core', 'D3D 3D') } }
+$script:CpuSrc = ''   # win / sensor / فاضي = ما انقرأ
 $cpuCounter = $null
 try {
     $cat  = New-Object System.Diagnostics.PerformanceCounterCategory("Energy Meter")
@@ -456,9 +481,8 @@ function Read-CpuTemp {
     if (-not $cpuHw) { return $null }
     try {
         $cpuHw.Update()
-        # إنتل: CPU Package. AMD Ryzen: Tdie هي الحقيقية، Tctl ممكن يكون فيها إزاحة
-        $v = Get-HwSensor $cpuHw 'Temperature' @('CPU Package', 'Core (Tdie)', 'Core (Tctl/Tdie)', 'CCDs Max (Tdie)', 'Core (Tctl)', 'Core Max')
-        if ($null -eq $v) {   # معالج تاني: أعلى حرارة نواة
+        $v = Get-HwSensor $cpuHw 'Temperature' $CpuSensors[$CpuVendor].Temp
+        if ($null -eq $v) {   # ما لقينا أسماء نوعه: أعلى حرارة نواة من نفس المعالج
             $all = @($cpuHw.Sensors | Where-Object { [string]$_.SensorType -eq 'Temperature' -and $null -ne $_.Value -and $_.Name -notmatch 'Distance|TjMax|Average|Min' } | ForEach-Object { [double]$_.Value })
             if ($all.Count) { $v = ($all | Measure-Object -Maximum).Maximum }
         }
@@ -473,16 +497,25 @@ function Read-GpuAmd {
     if (-not $gpuHw) { return $null }
     try {
         $gpuHw.Update()
-        $pw = Get-HwSensor $gpuHw 'Power' @('GPU Package', 'GPU PPT', 'GPU Board Power', 'GPU Power', 'GPU Core')
+        $pw = Get-HwSensor $gpuHw 'Power' $GpuSensors.AMD.Power
         if ($null -eq $pw -or $pw -le 0 -or $pw -gt 1000) { return $null }
-        $tp = Get-HwSensor $gpuHw 'Temperature' @('GPU Core', 'GPU Hot Spot')
-        $ld = Get-HwSensor $gpuHw 'Load' @('GPU Core', 'D3D 3D')
+        $tp = Get-HwSensor $gpuHw 'Temperature' $GpuSensors.AMD.Temp
+        $ld = Get-HwSensor $gpuHw 'Load' $GpuSensors.AMD.Load
         return [pscustomobject]@{ Power = $pw; Temp = $(if ($null -ne $tp) { [math]::Round($tp) } else { $null }); Util = $(if ($null -ne $ld) { [math]::Round($ld) } else { 0 }) }
     } catch {}
     $null
 }
+# الكرت اللي بنقرأه: NVIDIA من الدرايفر، AMD من حسّاسه، غيرهم تقدير
+$GpuVendor = if ($smi) { 'NVIDIA' } elseif ($gpuHw) { 'AMD' } else { '' }
+$GpuName = ''
+try {
+    $vcs = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name })
+    $pick = switch ($GpuVendor) { 'NVIDIA' { $vcs | Where-Object { $_ -match 'NVIDIA' } } 'AMD' { $vcs | Where-Object { $_ -match $AmdGpuRx } } default { $vcs | Where-Object { $_ -match 'NVIDIA|Radeon|Arc' } } }
+    $GpuName = ((@($pick) + @($vcs))[0] -replace '\((R|TM)\)|NVIDIA |GeForce |AMD |Intel ', '').Trim()
+} catch {}
 function Read-Gpu {
-    if (-not $smi) { return (Read-GpuAmd) }
+    if ($GpuVendor -eq 'AMD') { return (Read-GpuAmd) }
+    if ($GpuVendor -ne 'NVIDIA') { return $null }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $smi
@@ -848,13 +881,24 @@ function Limit-ChargerLoad($measured, $inner, $chg, $helpW) {
     $c1 = [math]::Min($cut, $chg); $c2 = [math]::Min($cut - $c1, $inner)
     @{ Chg = $chg - $c1; Inner = $inner - $c2; Cut = $cut }
 }
-# بديل لعدّاد الويندوز (مثلاً معالجات AMD)
+# سحب المعالج حسب نوعه:
+# إنتل: عدّاد الويندوز (RAPL) أول، والحسّاس بديل. AMD: الحسّاس أول، لأن عدّاد الويندوز عليه ممكن يكون صفر أو مش موجود
+function Read-CpuPower {
+    $w = $null; $script:CpuSrc = ''
+    $order = if ($CpuVendor -eq 'AMD') { 'sensor', 'win' } else { 'win', 'sensor' }
+    foreach ($o in $order) {
+        if ($o -eq 'win' -and $cpuCounter) { try { $w = $cpuCounter.NextValue() / 1000.0 } catch { $w = $null }; if ($null -ne $w -and $w -le 0.05) { $w = $null } }
+        elseif ($o -eq 'sensor' -and $cpuHw) { $w = Read-CpuPowerLhm }
+        if ($null -ne $w) { $script:CpuSrc = $o; return $w }
+    }
+    $null
+}
+# من LibreHardwareMonitor
 function Read-CpuPowerLhm {
     if (-not $cpuHw) { return $null }
     try {
         $cpuHw.Update()
-        $v = Get-HwSensor $cpuHw 'Power' @('Package', 'CPU Package')
-        if ($null -eq $v) { $sn = $cpuHw.Sensors | Where-Object { [string]$_.SensorType -eq 'Power' -and $_.Name -match 'Package' -and $null -ne $_.Value } | Select-Object -First 1; if ($sn) { $v = [double]$sn.Value } }
+        $v = Get-HwSensor $cpuHw 'Power' $CpuSensors[$CpuVendor].Power
         if ($null -ne $v -and $v -gt 0 -and $v -lt 1000) { return $v }
     } catch {}
     $null
@@ -2054,9 +2098,7 @@ $script:WasOnBat = $null; $script:ChgNoteAt = [datetime]::MinValue
 function Update-Meter {
     $dt = $script:Last.Elapsed.TotalSeconds; $script:Last.Restart()
     $cpu = $null
-    if ($cpuCounter) { try { $cpu = $cpuCounter.NextValue() / 1000.0 } catch {} }
-    # عدّاد الويندوز ممكن يكون موجود بس صفر (بعض أجهزة AMD): منرجع للحسّاس
-    if ($cpuHw -and ($null -eq $cpu -or $cpu -le 0.5)) { $lv = Read-CpuPowerLhm; if ($null -ne $lv) { $cpu = $lv } }
+    $cpu = Read-CpuPower
     $gpu = Read-Gpu
     $measured = 0.0
     if ($null -ne $cpu) { $measured += $cpu }
@@ -3147,13 +3189,24 @@ if ($true) {
     })
 }
 # ---------- عن البرنامج ----------
+# من وين انقرأ المعالج والكرت (بيساعد لو حدا اشتكى إن القراءة غلط)
+function Get-SourceText([string]$what) {
+    if ($what -eq 'cpu') {
+        $nm = if ($CpuName) { $CpuName } else { $CpuVendor }
+        $src = switch ($script:CpuSrc) { 'win' { (L "عدّاد الويندوز") } 'sensor' { (L "حسّاس المعالج") } default { $(if ($null -ne $script:Now.Cpu) { "" } else { "est" }) } }
+    } else {
+        $nm = if ($GpuName) { $GpuName } else { (L "كرت المعالج المدمج") }
+        $src = if ($GpuVendor -eq 'NVIDIA' -and $null -ne $script:Now.Gpu) { (L "درايفر NVIDIA") } elseif ($GpuVendor -eq 'AMD' -and $null -ne $script:Now.Gpu) { (L "حسّاس الكرت") } elseif ($GpuVendor) { (L "ما انقرأ") } else { "est" }
+    }
+    if ($src -eq "est") { (L "{0}، تقديري (من قطع الجهاز)") -f $nm } elseif ($src) { (L "{0}، من {1}") -f $nm, $src } else { $nm }
+}
 function Show-AboutDialog {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = (L "عن البرنامج")
     $dlg.FormBorderStyle = "FixedToolWindow"; $dlg.StartPosition = "Manual"; $dlg.TopMost = $true; $dlg.ShowInTaskbar = $false
     $dlg.BackColor = $C.Bg; $dlg.ForeColor = $C.Text; $dlg.Font = $F.Label
     $dlg.RightToLeft = $RtlFlag; $dlg.RightToLeftLayout = $IsRtl
-    $dlg.ClientSize = New-Object System.Drawing.Size(336, 280)
+    $dlg.ClientSize = New-Object System.Drawing.Size(336, 330)
     $dlg.Location = New-Object System.Drawing.Point([math]::Max(0, $form.Left - 346), [math]::Max(0, $form.Top))
     $dlg.Add_HandleCreated({ try { $v = 1; [void][PMNative]::DwmSetWindowAttribute($this.Handle, 20, [ref]$v, 4) } catch {} })
     $dlg.Controls.Add((New-DlgLabel (L "عدّاد الكهرباء") 16 14 200 26 $C.Amber $F.Title))
@@ -3161,19 +3214,21 @@ function Show-AboutDialog {
     $dlg.Controls.Add((New-DlgLabel "© $OwnerYear $OwnerName" 16 72 304 24 $C.Text $F.Title))
     $dlg.Controls.Add((New-DlgLabel (L "جميع الحقوق محفوظة") 16 96 304 22 $C.Text $F.Label))
     $dlg.Controls.Add((New-DlgLabel ((L "الجوال: {0}") -f $OwnerPhone) 16 120 304 22 $C.Text $F.Label))
-    $dlg.Controls.Add((New-DlgLabel (L "بيستعمل LibreHardwareMonitor و PresentMon و PawnIO، وحقوقهم لأصحابهم.") 16 150 304 36 $C.Muted $F.Small))
+    $dlg.Controls.Add((New-DlgLabel ((L "المعالج: {0}") -f (Get-SourceText 'cpu')) 16 150 304 22 $C.Muted $F.Small))
+    $dlg.Controls.Add((New-DlgLabel ((L "الكرت: {0}") -f (Get-SourceText 'gpu')) 16 172 304 22 $C.Muted $F.Small))
+    $dlg.Controls.Add((New-DlgLabel (L "بيستعمل LibreHardwareMonitor و PresentMon و PawnIO، وحقوقهم لأصحابهم.") 16 200 304 36 $C.Muted $F.Small))
     $btnOk = New-Object System.Windows.Forms.Button
     $chkUpd = New-Object System.Windows.Forms.CheckBox
     $chkUpd.Text = (L "افحص عن تحديثات كل يوم"); $chkUpd.Checked = [bool]$script:UpdCfg.On; $chkUpd.Font = $F.Label; $chkUpd.ForeColor = $C.Text
-    $chkUpd.Location = New-Object System.Drawing.Point(16, 192); $chkUpd.Size = New-Object System.Drawing.Size(304, 26)
+    $chkUpd.Location = New-Object System.Drawing.Point(16, 242); $chkUpd.Size = New-Object System.Drawing.Size(304, 26)
     $chkUpd.Add_CheckedChanged({ $script:UpdCfg.On = $this.Checked; Save-Settings })
     $dlg.Controls.Add($chkUpd)
     $btnUpd = New-Object System.Windows.Forms.Button
-    $btnUpd.Text = (L "البحث عن تحديث"); $btnUpd.Font = $F.Label; $btnUpd.Size = New-Object System.Drawing.Size(150, 32); $btnUpd.Location = New-Object System.Drawing.Point(16, 232)
+    $btnUpd.Text = (L "البحث عن تحديث"); $btnUpd.Font = $F.Label; $btnUpd.Size = New-Object System.Drawing.Size(150, 32); $btnUpd.Location = New-Object System.Drawing.Point(16, 282)
     Set-FlatButton $btnUpd $C.Amber $C.Bg $C.Amber
     $btnUpd.Add_Click({ $script:AboutDialog.Close(); Start-UpdateCheck $true })
     $dlg.Controls.Add($btnUpd)
-    $btnOk.Text = (L "إغلاق"); $btnOk.Font = $F.Label; $btnOk.Size = New-Object System.Drawing.Size(90, 32); $btnOk.Location = New-Object System.Drawing.Point(230, 232)
+    $btnOk.Text = (L "إغلاق"); $btnOk.Font = $F.Label; $btnOk.Size = New-Object System.Drawing.Size(90, 32); $btnOk.Location = New-Object System.Drawing.Point(230, 282)
     Set-FlatButton $btnOk $C.Text $C.Bg $C.Line
     $btnOk.Add_Click({ $script:AboutDialog.Close() })
     $dlg.Controls.Add($btnOk); $dlg.AcceptButton = $btnOk; $dlg.CancelButton = $btnOk
