@@ -201,7 +201,7 @@ static class Setup {
         foreach (string n in OldFiles) { try { File.Delete(Path.Combine(Dir, n)); } catch { } }
         foreach (string n in OldDirs) { try { string d = Path.Combine(Dir, n); if (Directory.Exists(d)) Directory.Delete(d, true); } catch { } }
         if (!KeepData) {
-            foreach (string pat in new string[] { "*.csv", "*.html", "*.pdf", "game-session.json" })
+            foreach (string pat in new string[] { "*.csv", "*.html", "*.pdf", "game-session.json", "*.bak", "*.broken", "*.tmp" })
                 foreach (string fl in Directory.GetFiles(Dir, pat)) { try { File.Delete(fl); } catch { } }
         }
     }

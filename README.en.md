@@ -25,6 +25,12 @@ A page with every day, a comparison with the same period last month, and a forec
 
 <p align="center"><img src="docs/img/report-en.png" width="720" alt="Daily summary with last-month comparison"></p>
 
+### When the power goes out
+
+The meter saves every 10 seconds in a crash-safe way and keeps a backup copy. If the power cuts out suddenly (generator, grid, anything), the log isn't lost, and the meter carries on from the last save when the PC is back. Each cut is recorded: when it went off, when the PC came back and how long it lasted, in the daily summary.
+
+Tip: to have the PC start by itself when the power returns, turn on **Restore AC Power Loss → Power On** in the BIOS.
+
 ## Game overlay
 
 When you open a fullscreen game, a small strip shows FPS, watts, temperatures, play time and what the session cost. Clicks pass through it.

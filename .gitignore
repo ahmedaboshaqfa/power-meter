@@ -2,6 +2,9 @@
 *.csv
 settings.json
 game-session.json
+*.bak
+*.broken
+*.tmp
 *.flag
 fps-debug.txt
 install-log.txt

@@ -13,7 +13,11 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 # ---------- اللغة ----------
 # النص الأصلي عربي، و L بترجع ترجمته إذا اللغة إنجليزي. ملفات الـ CSV وأسماء القطع المحفوظة بتضل عربي دايماً
 $script:Lang = "ar"
-try { if ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "settings.json")) -match '"Lang"\s*:\s*"en"') { $script:Lang = "en" } } catch {}
+try {
+    $sj0 = Join-Path $PSScriptRoot "settings.json"; $st0 = ""
+    foreach ($sf0 in $sj0, "$sj0.bak") { if (Test-Path -LiteralPath $sf0) { $st0 = [IO.File]::ReadAllText($sf0); if ($st0.TrimStart([char]0xFEFF).TrimStart().StartsWith('{')) { break } } }
+    if ($st0 -match '"Lang"\s*:\s*"en"') { $script:Lang = "en" }
+} catch {}
 $IsRtl = $script:Lang -ne "en"
 $RtlFlag = if ($IsRtl) { "Yes" } else { "No" }
 $EnText = New-Object 'System.Collections.Generic.Dictionary[string,string]'
@@ -257,6 +261,16 @@ FPS (الفريمات) => FPS
 ماوس وكيبورد => Mouse and keyboard
 عن البرنامج => About
 م. أحمد أبو شقفة => Eng. Ahmed Abo Shaqfa
+انقطاعات الكهرباء => Power cuts
+آخر 30 يوم: {0} انقطاع، مجموعها {1} (ساعة:دقيقة) => Last 30 days: {0} cuts, {1} (h:mm) in total
+انقطعت => Went off
+رجع الجهاز => PC back on
+المدة (ساعة:دقيقة) => Duration (h:mm)
+القراءات محفوظة لحد آخر 10 ثواني قبل كل انقطاع. => Readings are saved up to 10 seconds before each cut.
+انقطعت الكهربا => Power cut
+الجهاز طفى فجأة الساعة {0} ورجع الساعة {1}. القراءات محفوظة لحد آخر 10 ثواني قبل الانقطاع، والعدّاد كمّل عادي. => The PC shut off suddenly at {0} and came back at {1}. Readings were saved up to 10 seconds before the cut, and the meter carried on.
+ملف من السجل خرب وقت الانقطاع، ورجّعته من النسخة الاحتياطية. => A log file was damaged by the cut and was restored from the backup.
+رجّعت السجل => Log restored
 المعالج: {0} => CPU: {0}
 الكرت: {0} => Graphics: {0}
 {0}، من {1} => {0}, from {1}
@@ -335,6 +349,41 @@ $DailyHeader  = "التاريخ,اليوم,ساعات التشغيل,متوسط 
 $DayNames     = "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"
 $Utf8Bom      = New-Object Text.UTF8Encoding($true)
 
+# ---------- حفظ آمن: انقطاع الكهربا وقت الكتابة ما بيخرب السجل ----------
+# بنكتب على ملف مؤقت وبنتأكد إنه نزل على الهارد، وبعدين بنبدّله مكان القديم.
+# النسخة اللي قبلها بتضل .bak، فبأي لحظة بتنقطع الكهربا بيضل عنا نسخة سليمة.
+function Write-SafeFile([string]$path, [string]$text) {
+    $tmp = "$path.tmp"
+    try {
+        $fs = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+        try {
+            $pre = $Utf8Bom.GetPreamble(); $fs.Write($pre, 0, $pre.Length)
+            $bytes = $Utf8Bom.GetBytes($text); $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true)
+        } finally { $fs.Dispose() }
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($tmp, $path, "$path.bak", $true) } else { [IO.File]::Move($tmp, $path) }
+        $true
+    } catch {
+        try { [IO.File]::Delete($tmp) } catch {}
+        $false   # غالباً الملف مفتوح بالإكسل، بنعيد المحاولة بعد شوي
+    }
+}
+# بيقرأ الملف، وإذا خربان (فاضي، أصفار، أو مش بالشكل الصح) بياخد النسخة الاحتياطية
+$script:Recovered = @{}
+function Read-SafeText([string]$path, [scriptblock]$valid) {
+    foreach ($fp in @($path, "$path.bak")) {
+        if (-not [IO.File]::Exists($fp)) { continue }
+        try { $txt = [IO.File]::ReadAllText($fp, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF) } catch { continue }
+        if ($txt.Trim() -and $txt.IndexOf([char]0) -lt 0 -and (& $valid $txt)) {
+            if ($fp -ne $path) { $script:Recovered[(Split-Path $path -Leaf)] = $true }
+            return $txt
+        }
+        if ($fp -eq $path) { try { Copy-Item -LiteralPath $path "$path.broken" -Force } catch {} }   # بنخلّي نسخة من الخربان للاحتياط
+    }
+    $null
+}
+$IsJsonText = { param($x) try { $null = $x | ConvertFrom-Json -ErrorAction Stop; $true } catch { $false } }
+function Split-Lines([string]$x) { ,@($x -split "`r?`n") }
+
 # ---------- الإعدادات المحفوظة: السعر، القطع، حجم النافذة ----------
 $script:Price   = [double]$DefaultPrice
 $script:Compact = $false
@@ -362,9 +411,10 @@ $script:OvCfg = [pscustomobject]@{ Opacity = 88; NoBg = $false; Size = "M"; Item
 $script:Alerts  = [pscustomobject]@{ DayOn = $true; DayLimit = 20.0; MonthOn = $false; MonthLimit = 500.0; WattOn = $true; WattLimit = 200.0; BatOn = $true; BatLimit = 80.0; DayNotified = ""; MonthNotified = "" }
 # التحديثات: الفحص اليومي، وآخر إصدار طلعله إشعار
 $script:UpdCfg = [pscustomobject]@{ On = $true; Seen = "" }
-if (Test-Path $SettingsPath) {
+$SetText = Read-SafeText $SettingsPath $IsJsonText
+if ($SetText) {
     try {
-        $cfg = Get-Content $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cfg = $SetText | ConvertFrom-Json
         $names = $cfg.PSObject.Properties.Name
         if ($cfg.PricePerKwh -gt 0) { $script:Price = [double]$cfg.PricePerKwh }
         if ($names -contains 'Compact') { $script:Compact = [bool]$cfg.Compact }
@@ -425,7 +475,7 @@ function Save-Settings {
         Alerts      = $script:Alerts
         Update      = $script:UpdCfg
     }
-    try { [IO.File]::WriteAllText($SettingsPath, (ConvertTo-Json $o -Depth 4), $Utf8Bom) } catch {}
+    [void](Write-SafeFile $SettingsPath (ConvertTo-Json $o -Depth 4))
 }
 
 # ---------- مصادر القراءة ----------
@@ -1074,6 +1124,8 @@ if (-not $script:AutoDetected) {
     } catch {}
 }
 
+if ($script:Recovered.ContainsKey('settings.json')) { Save-Settings }   # رجّعناها من النسخة الاحتياطية، فبنصلّح الأصلية
+
 # ---------- سجل التشغيلات ----------
 # صيغة 12 ساعة: 7:14 م
 function Format-Clock($d) { $d.ToString("h:mm", $inv) + " " + $(if ($d.Hour -lt 12) { "ص" } else { "م" }) }
@@ -1087,7 +1139,8 @@ $script:Seconds = 0.0
 $script:Cost    = 0.0     # بينحسب بسعر وقت الاستهلاك، فتغيير السعر ما بيغيّر الماضي
 
 function Read-Log {
-    if (Test-Path $LogPath) { return ,@([IO.File]::ReadAllLines($LogPath, [Text.Encoding]::UTF8) | Select-Object -Skip 1 | Where-Object { $_.Trim() }) }
+    $lt = Read-SafeText $LogPath { param($x) $x.StartsWith('وقت التشغيل') }
+    if ($lt) { return ,@((Split-Lines $lt) | Select-Object -Skip 1 | Where-Object { $_.Trim() }) }
     return ,@()
 }
 
@@ -1103,6 +1156,53 @@ foreach ($line in (Read-Log)) {
         $script:Cost = [double]::Parse($c[9], $inv)
     }
 }
+
+# ---------- انقطاعات الكهربا ----------
+# لما الجهاز ينطفي فجأة، الويندوز بيسجّل Kernel-Power 41 بأول تشغيل بعدها.
+# وقت الانقطاع تقريباً = آخر حفظ بالتشغيلة اللي قبل (العدّاد بيحفظ كل 10 ثواني)، والرجوع = وقت تشغيل الجهاز.
+$OutagePath   = Join-Path $Dir "انقطاعات الكهرباء.csv"
+$OutageHeader = "وقت الانقطاع,وقت الرجوع,المدة (دقيقة),وقت التشغيل"
+function ConvertFrom-LogTime([string]$s) {
+    if ($s -match '^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (ص|م)$') {
+        $hr = [int]$Matches[2] % 12; if ($Matches[4] -eq 'م') { $hr += 12 }
+        return [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd', $inv).AddHours($hr).AddMinutes([int]$Matches[3])
+    }
+    $null
+}
+$script:Outages = [Collections.Generic.List[object]]::new()
+$ot = Read-SafeText $OutagePath { param($x) $x.StartsWith('وقت الانقطاع') }
+if ($ot) {
+    foreach ($l in ((Split-Lines $ot) | Select-Object -Skip 1)) {
+        $c = $l.Split(','); if ($c.Count -lt 4) { continue }
+        $oc = ConvertFrom-LogTime $c[0]; $ob = ConvertFrom-LogTime $c[1]
+        if ($oc -and $ob) { $script:Outages.Add([pscustomobject]@{ Cut = $oc; Back = $ob; Min = [double]::Parse($c[2], $inv); Boot = $c[3] }) }
+    }
+}
+function Save-Outages {
+    $ls = @($OutageHeader) + @($script:Outages | ForEach-Object { @((Format-Time $_.Cut), (Format-Time $_.Back), $_.Min.ToString("0", $inv), $_.Boot) -join ',' })
+    [void](Write-SafeFile $OutagePath ((([string[]]$ls) -join "`r`n") + "`r`n"))
+}
+$script:OutageNote = $null
+function Test-Outage {
+    if (@($script:Outages | Where-Object { $_.Boot -eq $BootKey }).Count) { return }        # انسجّل من قبل بنفس التشغيلة
+    $logRows = Read-Log
+    if (@($logRows | Where-Object { $_.Split(',')[0] -eq $BootKey }).Count) { return }      # العدّاد اشتغل من قبل بهالتشغيلة
+    try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $Boot.AddMinutes(-2) } -MaxEvents 1 -ErrorAction Stop) } catch { return }
+    if (-not $ev.Count) { return }
+    # آخر حفظ بالتشغيلة اللي قبل
+    $cut = $null
+    foreach ($l in $logRows) {
+        $c = $l.Split(','); if ($c.Count -lt 2) { continue }
+        $bt = ConvertFrom-LogTime $c[0]; $ls = ConvertFrom-LogTime $c[1]
+        if ($bt -and $ls -and $bt -lt $Boot.AddMinutes(-1) -and $ls -le $Boot -and (-not $cut -or $ls -gt $cut)) { $cut = $ls }
+    }
+    if (-not $cut -or $cut -lt $Boot.AddDays(-30)) { return }
+    $back = $Boot.AddSeconds(-$Boot.Second)
+    $script:Outages.Add([pscustomobject]@{ Cut = $cut; Back = $back; Min = [math]::Max(0.0, [math]::Round(($back - $cut).TotalMinutes)); Boot = $BootKey })
+    Save-Outages
+    $script:OutageNote = @((L "انقطعت الكهربا"), ((L "الجهاز طفى فجأة الساعة {0} ورجع الساعة {1}. القراءات محفوظة لحد آخر 10 ثواني قبل الانقطاع، والعدّاد كمّل عادي.") -f (Format-ClockUi $cut), (Format-ClockUi $back)))
+}
+try { Test-Outage } catch {}
 
 function Get-TotalWh { $script:Energy.Cpu + $script:Energy.Gpu + $script:Energy.Mon + $script:Energy.Rest }
 
@@ -1121,15 +1221,15 @@ function Save-Log {
     $found = $false
     foreach ($l in (Read-Log)) { if ($l.Split(',')[0] -eq $BootKey) { $rows.Add($row); $found = $true } else { $rows.Add($l) } }
     if (-not $found) { $rows.Add($row) }
-    try { [IO.File]::WriteAllLines($LogPath, [string[]](@($Header) + $rows), $Utf8Bom); $true }
-    catch { $false }   # غالباً الملف مفتوح بالإكسل، بنعيد المحاولة بعد شوي
+    Write-SafeFile $LogPath ((([string[]](@($Header) + $rows)) -join "`r`n") + "`r`n")
 }
 
 # ---------- الملخص اليومي ----------
 # لكل يوم: ثواني التشغيل والاستهلاك والتكلفة. اللي بعد نص الليل بينحسب عاليوم الجديد.
 $script:Days = @{}
-if (Test-Path $DailyPath) {
-    foreach ($l in ([IO.File]::ReadAllLines($DailyPath, [Text.Encoding]::UTF8) | Select-Object -Skip 1)) {
+$DailyText = Read-SafeText $DailyPath { param($x) $x.StartsWith('التاريخ') }
+if ($DailyText) {   # إذا الملف والنسخة الاحتياطية خربانين، بنرجع نبنيه من سجل التشغيلات (تحت)
+    foreach ($l in ((Split-Lines $DailyText) | Select-Object -Skip 1)) {
         $c = $l.Split(',')
         if ($c.Count -ge 6 -and $c[0] -match '^\d{4}-\d{2}-\d{2}$') {
             $script:Days[$c[0]] = @{ Sec = [double]::Parse($c[2], $inv) * 3600; Wh = [double]::Parse($c[4], $inv) * 1000; Cost = [double]::Parse($c[5], $inv) }
@@ -1188,7 +1288,7 @@ function Save-Daily {
     $lines.Add((Format-Row "آخر 7 أيام" "" (Get-Period 7)))
     $lines.Add((Format-Row "آخر 10 أيام" "" (Get-Period 10)))
     $lines.Add((Format-Row "هاد الشهر" (Get-Date).ToString("yyyy-MM", $inv) (Get-Month)))
-    try { [IO.File]::WriteAllLines($DailyPath, [string[]]$lines, $Utf8Bom); $true } catch { $false }
+    Write-SafeFile $DailyPath ((([string[]]$lines) -join "`r`n") + "`r`n")
 }
 
 # ---------- صفحة الملخص المرتبة (بتنفتح بالمتصفح) ----------
@@ -1239,6 +1339,20 @@ function Get-CompareHtml {
     "<table><thead><tr><th></th><th>$((L '{0} (لحد اليوم)') -f $cName)</th><th>$((L '{0} (نفس الفترة)') -f $pName)</th><th>$(L 'الفرق')</th></tr></thead><tbody>$tb</tbody></table>" +
     "<div class='notes'><div>$((L 'شهر {0} كامل') -f $pName)<b>$(Format-Money $prevFull.Cost) $Currency</b><span>$(Format-K $prevFull.Wh) $(L 'كيلوواط')</span></div>" +
     "<div>$((L 'توقع شهر {0} كامل') -f $cName)<b>$(Format-Money $proj) $Currency</b><span>$(L 'إذا ضل الاستخدام بنفس المعدل')</span></div></div></section>"
+}
+# انقطاعات آخر 30 يوم
+function Get-OutageHtml {
+    $from = (Get-Date).Date.AddDays(-29)
+    $list = @($script:Outages | Where-Object { $_.Cut -ge $from } | Sort-Object Cut -Descending)
+    if (-not $list.Count) { return "" }
+    $tot = 0.0; foreach ($o in $list) { $tot += $o.Min }
+    $rows = ($list | Select-Object -First 20 | ForEach-Object {
+        $bk = if ($_.Back.Date -ne $_.Cut.Date) { $_.Back.ToString("dd/MM", $inv) + " " } else { "" }
+        "<tr><td class='d'><b>$($_.Cut.ToString("dd/MM/yyyy", $inv))</b></td><td>$(Get-Html (Format-ClockUi $_.Cut))</td><td>$bk$(Get-Html (Format-ClockUi $_.Back))</td><td>$(Format-Dur ($_.Min * 60))</td></tr>"
+    }) -join ''
+    "<section><h2>$(L 'انقطاعات الكهرباء')<span>$((L 'آخر 30 يوم: {0} انقطاع، مجموعها {1} (ساعة:دقيقة)') -f $list.Count, (Format-Dur ($tot * 60)))</span></h2>" +
+    "<table><thead><tr><th>$(L 'التاريخ')</th><th>$(L 'انقطعت')</th><th>$(L 'رجع الجهاز')</th><th>$(L 'المدة (ساعة:دقيقة)')</th></tr></thead><tbody>$rows</tbody></table>" +
+    "<footer>$(L 'القراءات محفوظة لحد آخر 10 ثواني قبل كل انقطاع.')</footer></section>"
 }
 function Export-DailyHtml {
     $today = Get-DayKey (Get-Date)
@@ -1322,6 +1436,7 @@ section{break-inside:auto}h2{break-after:avoid}tr{break-inside:avoid}thead{displ
 <header><h1>$(L 'الملخص اليومي')</h1><p>$(L 'آخر تحديث') $($now.ToString("dd/MM/yyyy", $inv)) $(Get-Html (Format-ClockUi $now)) · $(L 'سعر الكيلو') $(Get-Html $script:Price) $Currency<button class="print" onclick="print()">$(L 'طباعة')</button></p></header>
 <div class="cards">$cards</div>
 $(Get-CompareHtml)
+$(Get-OutageHtml)
 $($tables.ToString())
 <footer>$(L 'التكلفة محسوبة بسعر الكيلو وقت الاستهلاك. الأرقام الكاملة بملف «الملخص اليومي.csv».')</footer>
 <footer>© $OwnerYear $OwnerName · $(L 'جميع الحقوق محفوظة') · <bdi dir="ltr">$OwnerPhone</bdi></footer>
@@ -2186,7 +2301,7 @@ function Update-Meter {
     $tdy = Get-Period 1
     $trayIcon.Text = (L "عدّاد الكهرباء: {0:N0} واط`nاليوم {1} {2}") -f $nowW, $tdy.Cost.ToString("0.00", $inv), $Currency
 
-    if ($script:LastSave.Elapsed.TotalSeconds -ge 30) { [void](Save-All); $script:LastSave.Restart() }
+    if ($script:LastSave.Elapsed.TotalSeconds -ge 10) { [void](Save-All); $script:LastSave.Restart() }   # كل 10 ثواني: الانقطاع بيضيّع 10 ثواني بالكتير
     if ($form.Visible) { $form.Invalidate() }
 }
 
@@ -2621,13 +2736,14 @@ function Save-GameSession {
     try {
         if ($script:Game) {
             $o = [ordered]@{ Pid = $script:Game.Pid; Name = $script:Game.Name; Start = $script:Game.Start.ToString("o"); Sec = $script:Game.Sec; Cost = $script:Game.Cost }
-            [IO.File]::WriteAllText($GamePath, (ConvertTo-Json $o), $Utf8Bom)
-        } elseif (Test-Path $GamePath) { Remove-Item $GamePath -Force }
+            [void](Write-SafeFile $GamePath (ConvertTo-Json $o))
+        } elseif (Test-Path $GamePath) { Remove-Item $GamePath -Force; Remove-Item "$GamePath.bak" -Force -ErrorAction SilentlyContinue }
     } catch {}
 }
 try {
-    if (Test-Path $GamePath) {
-        $gs = Get-Content $GamePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $gt = $(if (Test-Path $GamePath) { Read-SafeText $GamePath $IsJsonText })
+    if ($gt) {
+        $gs = $gt | ConvertFrom-Json
         $gpr = Get-Process -Id ([int]$gs.Pid) -ErrorAction SilentlyContinue
         if ($gpr -and $gpr.ProcessName -eq $gs.Name) {
             $script:Game = @{ Pid = [int]$gs.Pid; Name = [string]$gs.Name; Start = [datetime]::Parse($gs.Start, $inv, [Globalization.DateTimeStyles]::RoundtripKind); Sec = [double]$gs.Sec; Cost = [double]$gs.Cost }
@@ -3247,6 +3363,8 @@ $timer.Add_Tick({
     if (Test-Path $ShowFlag) { Remove-Item $ShowFlag -ErrorAction SilentlyContinue; Show-Meter }
     $eof = Join-Path $Dir "eco-off.flag"; if (Test-Path $eof) { [void](Disable-Eco); Remove-Item $eof -ErrorAction SilentlyContinue }   # من برنامج الإزالة
     try { Test-Update } catch {}
+    if ($script:OutageNote) { $Notifier.Show(10000, $script:OutageNote[0], $script:OutageNote[1], "Info"); $script:OutageNote = $null }
+    elseif ($script:Recovered.Count -and -not $script:RecoveredShown) { $script:RecoveredShown = $true; $Notifier.Show(8000, (L "رجّعت السجل"), (L "ملف من السجل خرب وقت الانقطاع، ورجّعته من النسخة الاحتياطية."), "Info") }
     $tbf = Join-Path $Dir "test-balloon.flag"; if (Test-Path $tbf) { Remove-Item $tbf -ErrorAction SilentlyContinue; $Notifier.Show(6000, (L "تجربة إشعار"), (L "هيك بتطلع إشعارات العدّاد."), "Info") }
     Update-Meter
     $script:Ticks++
