@@ -1187,6 +1187,7 @@ function Save-Outages {
 }
 $script:OutageNote = $null
 function Test-Outage {
+    if ($script:IsLaptop) { return }   # للكمبيوتر بس: اللابتوب عليه بطارية، وإطفاؤه المفاجئ غالباً من خلصان البطارية مش من الكهربا
     if (@($script:Outages | Where-Object { $_.Boot -eq $BootKey }).Count) { return }        # انسجّل من قبل بنفس التشغيلة
     $logRows = Read-Log
     if (@($logRows | Where-Object { $_.Split(',')[0] -eq $BootKey }).Count) { return }      # العدّاد اشتغل من قبل بهالتشغيلة

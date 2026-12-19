@@ -27,7 +27,7 @@ A page with every day, a comparison with the same period last month, and a forec
 
 ### When the power goes out
 
-The meter saves every 10 seconds in a crash-safe way and keeps a backup copy. If the power cuts out suddenly (generator, grid, anything), the log isn't lost, and the meter carries on from the last save when the PC is back. Each cut is recorded: when it went off, when the PC came back and how long it lasted, in the daily summary. If the PC is back within an hour, "This session" carries on where it stopped instead of starting at zero.
+The meter saves every 10 seconds in a crash-safe way and keeps a backup copy. If the power cuts out suddenly (generator, grid, anything), the log isn't lost, and the meter carries on from the last save when the PC is back. On a desktop PC each cut is recorded: when it went off, when the PC came back and how long it lasted, in the daily summary. If the PC is back within an hour, "This session" carries on where it stopped instead of starting at zero.
 
 Tip: to have the PC start by itself when the power returns, turn on **Restore AC Power Loss → Power On** in the BIOS.
 
