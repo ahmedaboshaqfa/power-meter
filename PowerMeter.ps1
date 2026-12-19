@@ -292,7 +292,7 @@ function Get-PartLabel([string]$nm) {
 }
 $Currency = L $CsvCurrency
 # صاحب البرنامج والحقوق
-$AppVersion = "1.1"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
+$AppVersion = "1.2"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
 
 # نسخة وحدة بس من البرنامج حتى ما ينحسب الاستهلاك مرتين
 $created = $false
@@ -427,31 +427,62 @@ try {
 } catch { $cpuCounter = $null }
 
 # حرارة المعالج: LibreHardwareMonitor (بدها صلاحيات أدمن + درايفر PawnIO)
-$cpuHw = $null; $lhm = $null
+# وكمان كروت AMD المنفصلة (سحب وحرارة وحمل)، لأن nvidia-smi لكروت NVIDIA بس
+$cpuHw = $null; $lhm = $null; $gpuHw = $null
+$AmdGpuRx = 'Radeon.*\b(RX|Pro|VII)\b|FirePro|Instinct'   # منفصل، مش كرت المعالج المدمج
+$hasAmdGpu = $false
+if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { try { $hasAmdGpu = [bool](@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { [string]$_.Name -match $AmdGpuRx }).Count) } catch {} }   # مع NVIDIA منقرأ NVIDIA
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
     try {
         Add-Type -Path (Join-Path $PSScriptRoot "LHM\LibreHardwareMonitorLib.dll")
         $lhm = New-Object LibreHardwareMonitor.Hardware.Computer
         $lhm.IsCpuEnabled = $true
+        $lhm.IsGpuEnabled = $hasAmdGpu
         $lhm.Open()
         $cpuHw = $lhm.Hardware | Where-Object { $_.HardwareType -eq 'Cpu' } | Select-Object -First 1
-    } catch { $cpuHw = $null }
+        $gpuHw = $lhm.Hardware | Where-Object { [string]$_.HardwareType -eq 'GpuAmd' -and [string]$_.Name -match $AmdGpuRx } | Select-Object -First 1
+    } catch { if (-not $cpuHw) { $cpuHw = $null } }
+}
+# أول حسّاس موجود من القائمة (أسماء إنتل وAMD مختلفة)
+function Get-HwSensor($hw, [string]$type, [string[]]$names) {
+    foreach ($n in $names) {
+        $sn = $hw.Sensors | Where-Object { [string]$_.SensorType -eq $type -and $_.Name -eq $n -and $null -ne $_.Value } | Select-Object -First 1
+        if ($sn) { return [double]$sn.Value }
+    }
+    $null
 }
 function Read-CpuTemp {
     if (-not $cpuHw) { return $null }
     try {
         $cpuHw.Update()
-        $sn = $cpuHw.Sensors | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -eq 'CPU Package' } | Select-Object -First 1
-        if (-not $sn -or $null -eq $sn.Value) { $sn = $cpuHw.Sensors | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -eq 'Core Max' } | Select-Object -First 1 }
-        if ($sn -and $null -ne $sn.Value) { return [double]$sn.Value }
+        # إنتل: CPU Package. AMD Ryzen: Tdie هي الحقيقية، Tctl ممكن يكون فيها إزاحة
+        $v = Get-HwSensor $cpuHw 'Temperature' @('CPU Package', 'Core (Tdie)', 'Core (Tctl/Tdie)', 'CCDs Max (Tdie)', 'Core (Tctl)', 'Core Max')
+        if ($null -eq $v) {   # معالج تاني: أعلى حرارة نواة
+            $all = @($cpuHw.Sensors | Where-Object { [string]$_.SensorType -eq 'Temperature' -and $null -ne $_.Value -and $_.Name -notmatch 'Distance|TjMax|Average|Min' } | ForEach-Object { [double]$_.Value })
+            if ($all.Count) { $v = ($all | Measure-Object -Maximum).Maximum }
+        }
+        if ($null -ne $v -and $v -gt 0 -and $v -lt 130) { return $v }
     } catch {}
     $null
 }
 
 $smi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
+# كرت AMD: السحب الكلي إذا موجود، وإلا سحب الشريحة (PPT)
+function Read-GpuAmd {
+    if (-not $gpuHw) { return $null }
+    try {
+        $gpuHw.Update()
+        $pw = Get-HwSensor $gpuHw 'Power' @('GPU Package', 'GPU PPT', 'GPU Board Power', 'GPU Power', 'GPU Core')
+        if ($null -eq $pw -or $pw -le 0 -or $pw -gt 1000) { return $null }
+        $tp = Get-HwSensor $gpuHw 'Temperature' @('GPU Core', 'GPU Hot Spot')
+        $ld = Get-HwSensor $gpuHw 'Load' @('GPU Core', 'D3D 3D')
+        return [pscustomobject]@{ Power = $pw; Temp = $(if ($null -ne $tp) { [math]::Round($tp) } else { $null }); Util = $(if ($null -ne $ld) { [math]::Round($ld) } else { 0 }) }
+    } catch {}
+    $null
+}
 function Read-Gpu {
-    if (-not $smi) { return $null }
+    if (-not $smi) { return (Read-GpuAmd) }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $smi
@@ -822,11 +853,23 @@ function Read-CpuPowerLhm {
     if (-not $cpuHw) { return $null }
     try {
         $cpuHw.Update()
-        $sn = $cpuHw.Sensors | Where-Object { $_.SensorType -eq 'Power' -and $_.Name -match 'Package' } | Select-Object -First 1
-        if ($sn -and $null -ne $sn.Value) { return [double]$sn.Value }
+        $v = Get-HwSensor $cpuHw 'Power' @('Package', 'CPU Package')
+        if ($null -eq $v) { $sn = $cpuHw.Sensors | Where-Object { [string]$_.SensorType -eq 'Power' -and $_.Name -match 'Package' -and $null -ne $_.Value } | Select-Object -First 1; if ($sn) { $v = [double]$sn.Value } }
+        if ($null -ne $v -and $v -gt 0 -and $v -lt 1000) { return $v }
     } catch {}
     $null
 }
+# اللي كانوا تقدير وصاروا بينقاسوا (بعد دعم AMD): بنشيل القطعة التقديرية عشان ما ينحسبوا مرتين
+function Remove-MeasuredEstimates {
+    $fix = @($script:Items | Where-Object {
+        $_.Auto -and (
+            ($gpuHw -and -not $smi -and $_.Name -like 'كرت *' -and $_.Name -match 'Radeon|RX|Pro|VII' -and $_.Name -notmatch 'RTX|GTX|Arc') -or
+            ($_.Name -eq 'المعالج (تقديري)' -and ($cpuCounter -or $null -ne (Read-CpuPowerLhm))))
+    })
+    if ($fix.Count) { $script:Items = @($script:Items | Where-Object { $fix -notcontains $_ }); Update-ItemsW; Save-Settings }
+    $fix.Count
+}
+[void](Remove-MeasuredEstimates)
 
 # ---------- تقدير السحب من الإنترنت (قاعدة بيانات ENERGY STAR الرسمية) ----------
 function Invoke-EnergyStar($ds, $where, $extra = '') {
@@ -947,6 +990,7 @@ function Get-DetectedParts {
     # كروت الشاشة اللي ما بتنقاس مباشرة (كروت NVIDIA بتنقاس من الدرايفر)
     foreach ($gn in @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name })) {
         if ($gn -match 'NVIDIA' -and $smi) { continue }
+        if ($gpuHw -and -not $smi -and $gn -match $AmdGpuRx) { continue }   # كرت AMD بينقاس من LHM
         if ($gn -match 'NVIDIA|Radeon RX|Radeon Pro|Arc\(TM\) [AB]|Arc [AB]\d') { Add-Part ("كرت " + (($gn -replace '\(TM\)|\(R\)|NVIDIA |AMD |Intel\(R\) |GeForce ', '').Trim())) $(if ($lap) { 8 } else { 20 }) $true }
     }
 
@@ -2011,7 +2055,8 @@ function Update-Meter {
     $dt = $script:Last.Elapsed.TotalSeconds; $script:Last.Restart()
     $cpu = $null
     if ($cpuCounter) { try { $cpu = $cpuCounter.NextValue() / 1000.0 } catch {} }
-    elseif ($cpuHw) { $cpu = Read-CpuPowerLhm }
+    # عدّاد الويندوز ممكن يكون موجود بس صفر (بعض أجهزة AMD): منرجع للحسّاس
+    if ($cpuHw -and ($null -eq $cpu -or $cpu -le 0.5)) { $lv = Read-CpuPowerLhm; if ($null -ne $lv) { $cpu = $lv } }
     $gpu = Read-Gpu
     $measured = 0.0
     if ($null -ne $cpu) { $measured += $cpu }
@@ -2089,6 +2134,7 @@ function Update-Meter {
     $script:GpuTemp = if ($gpu) { $gpu.Temp } else { $null }
     $script:Now.Total = $nowW
     $script:GpuUtil = if ($gpu) { [double]$gpu.Util } else { 0 }
+    $script:GpuUtilOk = [bool]$gpu
     Update-Game $nowW $dt $(if ($dt -gt 0 -and $dt -lt 15) { $costStep } else { 0 })
     if (Get-Command Update-Bar -ErrorAction SilentlyContinue) { Update-Bar }
     if ('PMScreen' -as [type]) { [PMScreen]::Paused = [bool]$script:Game }   # ما بنسأل الشاشة وقت اللعب
@@ -2554,6 +2600,24 @@ function Stop-EcoForGame {
     if ($script:Eco.On) { $Notifier.Show(5000, (L "وضع التوفير"), (L "رجع أداء الجهاز للعبة، بس ما قدرت أرجّع سطوع الشاشة. اكبس وضع التوفير كمان مرة."), [System.Windows.Forms.ToolTipIcon]::Warning); return }
     $script:Notice = (L "انطفى وضع التوفير لأنك فتحت لعبة"); $script:NoticeUntil = (Get-Date).AddSeconds(60)
 }
+# حمل الكرت لبرنامج واحد من عدّاد الويندوز "GPU Engine" (بيشتغل مع كل الكروت)
+$script:GpuEngPid = 0; $script:GpuEngCtr = @(); $script:GpuEngScan = [datetime]::MinValue
+function Get-PidGpuUtil([int]$procId) {
+    try {
+        if ($script:GpuEngPid -ne $procId -or -not $script:GpuEngCtr.Count) {
+            if ($script:GpuEngPid -eq $procId -and ((Get-Date) - $script:GpuEngScan).TotalSeconds -lt 10) { return $null }
+            $script:GpuEngPid = $procId; $script:GpuEngScan = Get-Date
+            foreach ($oc in $script:GpuEngCtr) { try { $oc.Dispose() } catch {} }
+            $cat = New-Object System.Diagnostics.PerformanceCounterCategory("GPU Engine")
+            $script:GpuEngCtr = @($cat.GetInstanceNames() | Where-Object { $_ -like "pid_$($procId)_*engtype_3D" } | ForEach-Object {
+                $pc = New-Object System.Diagnostics.PerformanceCounter("GPU Engine", "Utilization Percentage", $_, $true); [void]$pc.NextValue(); $pc })
+            return $null
+        }
+        $sum = 0.0; foreach ($pc in $script:GpuEngCtr) { try { $sum += $pc.NextValue() } catch {} }
+        return [math]::Min(100.0, $sum)
+    } catch {}
+    $null
+}
 # بيتعرّف على اللعبة' وبيحسب وقتها وتكلفتها
 function Update-Game($watts, $dt, $costStep) {
     $fp = 0
@@ -2562,7 +2626,10 @@ function Update-Game($watts, $dt, $costStep) {
     if ($fp -gt 0 -and $fp -ne $PID) {
         try { $name = (Get-Process -Id $fp -ErrorAction Stop).ProcessName } catch {}
         # لعبة = برنامج شاشة كاملة مش متصفح/فيديو، والكرت شغّال
-        if ($name -and ($NotGames -notcontains $name) -and $script:GpuUtil -ge 15) { $isGame = $true }
+        # حمل الكرت: من الكرت إذا بينقاس، وإلا من الويندوز لهاد البرنامج (أي كرت: AMD أو إنتل)
+        $gu = $script:GpuUtil
+        if (-not $script:GpuUtilOk -and $name -and ($NotGames -notcontains $name)) { $pu = Get-PidGpuUtil $fp; if ($null -ne $pu) { $gu = $pu } }
+        if ($name -and ($NotGames -notcontains $name) -and $gu -ge 15) { $isGame = $true }
         if ($script:Game -and $fp -eq $script:Game.Pid) { $isGame = $true }   # نفس اللعبة حتى لو الكرت هدي شوي
     }
     if ($isGame) {

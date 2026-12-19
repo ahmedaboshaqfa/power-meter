@@ -54,7 +54,7 @@ if (-not $Test) {
     # 4) يظهر بقائمة البرامج بالويندوز، ومنها بتقدر تزيله
     $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerMeterArabic"
     New-Item $key -Force | Out-Null
-    $vals = @{ DisplayName = $appName; DisplayVersion = "1.1"; Publisher = $(if ($Lang -eq 'en') { "Eng. Ahmed Abo Shaqfa" } else { "م. أحمد أبو شقفة" }); DisplayIcon = "$launcher,0"; InstallLocation = $Dir; UninstallString = "`"$(Join-Path $Dir 'Uninstall.exe')`" /uninstall"; NoModify = 1; NoRepair = 1 }
+    $vals = @{ DisplayName = $appName; DisplayVersion = "1.2"; Publisher = $(if ($Lang -eq 'en') { "Eng. Ahmed Abo Shaqfa" } else { "م. أحمد أبو شقفة" }); DisplayIcon = "$launcher,0"; InstallLocation = $Dir; UninstallString = "`"$(Join-Path $Dir 'Uninstall.exe')`" /uninstall"; NoModify = 1; NoRepair = 1 }
     foreach ($k in $vals.Keys) { New-ItemProperty $key -Name $k -Value $vals[$k] -PropertyType $(if ($vals[$k] -is [int]) { 'DWord' } else { 'String' }) -Force | Out-Null }
 }
 

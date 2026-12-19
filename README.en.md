@@ -76,9 +76,9 @@ The file is not code-signed, so Windows may show a warning first.
 
 | Part | Where the number comes from |
 |---|---|
-| CPU | The CPU's own sensor |
-| NVIDIA GPU | The card's sensor |
-| AMD or Intel GPU | A fixed estimate you can edit |
+| CPU (Intel and AMD Ryzen) | The CPU's own sensor |
+| NVIDIA or AMD Radeon GPU | The card's sensor |
+| Intel GPU | A fixed estimate you can edit |
 | Screen | An estimate by model, adjusted for brightness |
 | Motherboard, RAM, drives, fans | Estimates you can edit |
 | Power supply loss | An estimate from its wattage and rating |
