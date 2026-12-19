@@ -271,6 +271,8 @@ FPS (الفريمات) => FPS
 الجهاز طفى فجأة الساعة {0} ورجع الساعة {1}. القراءات محفوظة لحد آخر 10 ثواني قبل الانقطاع، والعدّاد كمّل عادي. => The PC shut off suddenly at {0} and came back at {1}. Readings were saved up to 10 seconds before the cut, and the meter carried on.
 ملف من السجل خرب وقت الانقطاع، ورجّعته من النسخة الاحتياطية. => A log file was damaged by the cut and was restored from the backup.
 رجّعت السجل => Log restored
+الكهربا انقطعت {0} ورجعت {1}، والعدّاد كمّل => Power went off at {0}, back at {1}; the meter carried on
+الجهاز رجع بسرعة، فكمّلت «هالتشغيلة» من وين وقفت. => The PC came back quickly, so "This session" carried on where it stopped.
 المعالج: {0} => CPU: {0}
 الكرت: {0} => Graphics: {0}
 {0}، من {1} => {0}, from {1}
@@ -1161,7 +1163,8 @@ foreach ($line in (Read-Log)) {
 # لما الجهاز ينطفي فجأة، الويندوز بيسجّل Kernel-Power 41 بأول تشغيل بعدها.
 # وقت الانقطاع تقريباً = آخر حفظ بالتشغيلة اللي قبل (العدّاد بيحفظ كل 10 ثواني)، والرجوع = وقت تشغيل الجهاز.
 $OutagePath   = Join-Path $Dir "انقطاعات الكهرباء.csv"
-$OutageHeader = "وقت الانقطاع,وقت الرجوع,المدة (دقيقة),وقت التشغيل"
+$OutageHeader = "وقت الانقطاع,وقت الرجوع,المدة (دقيقة),وقت التشغيل,تكملة التشغيلة"
+$ResumeMaxMin = 60   # إذا الجهاز رجع خلال ساعة، «هالتشغيلة» بتكمّل على التشغيلة اللي قبل
 function ConvertFrom-LogTime([string]$s) {
     if ($s -match '^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (ص|م)$') {
         $hr = [int]$Matches[2] % 12; if ($Matches[4] -eq 'م') { $hr += 12 }
@@ -1175,11 +1178,11 @@ if ($ot) {
     foreach ($l in ((Split-Lines $ot) | Select-Object -Skip 1)) {
         $c = $l.Split(','); if ($c.Count -lt 4) { continue }
         $oc = ConvertFrom-LogTime $c[0]; $ob = ConvertFrom-LogTime $c[1]
-        if ($oc -and $ob) { $script:Outages.Add([pscustomobject]@{ Cut = $oc; Back = $ob; Min = [double]::Parse($c[2], $inv); Boot = $c[3] }) }
+        if ($oc -and $ob) { $script:Outages.Add([pscustomobject]@{ Cut = $oc; Back = $ob; Min = [double]::Parse($c[2], $inv); Boot = $c[3]; Prev = $(if ($c.Count -ge 5) { $c[4] } else { "" }) }) }
     }
 }
 function Save-Outages {
-    $ls = @($OutageHeader) + @($script:Outages | ForEach-Object { @((Format-Time $_.Cut), (Format-Time $_.Back), $_.Min.ToString("0", $inv), $_.Boot) -join ',' })
+    $ls = @($OutageHeader) + @($script:Outages | ForEach-Object { @((Format-Time $_.Cut), (Format-Time $_.Back), $_.Min.ToString("0", $inv), $_.Boot, $_.Prev) -join ',' })
     [void](Write-SafeFile $OutagePath ((([string[]]$ls) -join "`r`n") + "`r`n"))
 }
 $script:OutageNote = $null
@@ -1190,19 +1193,41 @@ function Test-Outage {
     try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $Boot.AddMinutes(-2) } -MaxEvents 1 -ErrorAction Stop) } catch { return }
     if (-not $ev.Count) { return }
     # آخر حفظ بالتشغيلة اللي قبل
-    $cut = $null
+    $cut = $null; $prevKey = ""
     foreach ($l in $logRows) {
         $c = $l.Split(','); if ($c.Count -lt 2) { continue }
         $bt = ConvertFrom-LogTime $c[0]; $ls = ConvertFrom-LogTime $c[1]
-        if ($bt -and $ls -and $bt -lt $Boot.AddMinutes(-1) -and $ls -le $Boot -and (-not $cut -or $ls -gt $cut)) { $cut = $ls }
+        if ($bt -and $ls -and $bt -lt $Boot.AddMinutes(-1) -and $ls -le $Boot -and (-not $cut -or $ls -gt $cut)) { $cut = $ls; $prevKey = $c[0] }
     }
     if (-not $cut -or $cut -lt $Boot.AddDays(-30)) { return }
     $back = $Boot.AddSeconds(-$Boot.Second)
-    $script:Outages.Add([pscustomobject]@{ Cut = $cut; Back = $back; Min = [math]::Max(0.0, [math]::Round(($back - $cut).TotalMinutes)); Boot = $BootKey })
+    $mins = [math]::Max(0.0, [math]::Round(($back - $cut).TotalMinutes))
+    $prev = if ($mins -le $ResumeMaxMin) { $prevKey } else { "" }
+    $script:Outages.Add([pscustomobject]@{ Cut = $cut; Back = $back; Min = $mins; Boot = $BootKey; Prev = $prev })
     Save-Outages
-    $script:OutageNote = @((L "انقطعت الكهربا"), ((L "الجهاز طفى فجأة الساعة {0} ورجع الساعة {1}. القراءات محفوظة لحد آخر 10 ثواني قبل الانقطاع، والعدّاد كمّل عادي.") -f (Format-ClockUi $cut), (Format-ClockUi $back)))
+    $txt = (L "الجهاز طفى فجأة الساعة {0} ورجع الساعة {1}. القراءات محفوظة لحد آخر 10 ثواني قبل الانقطاع، والعدّاد كمّل عادي.") -f (Format-ClockUi $cut), (Format-ClockUi $back)
+    if ($prev) { $txt += " " + (L "الجهاز رجع بسرعة، فكمّلت «هالتشغيلة» من وين وقفت.") }
+    $script:OutageNote = @((L "انقطعت الكهربا"), $txt, ((L "الكهربا انقطعت {0} ورجعت {1}، والعدّاد كمّل") -f (Format-ClockUi $cut), (Format-ClockUi $back)))
 }
 try { Test-Outage } catch {}
+
+# صف السجل لهالتشغيلة: بعد انقطاع قصير بنكمّل على صف التشغيلة اللي قبل بدل ما نفتح صف جديد
+$LogKey = $BootKey
+$mo = @($script:Outages | Where-Object { $_.Boot -eq $BootKey -and $_.Prev }) | Select-Object -First 1
+if ($mo) {
+    $LogKey = $mo.Prev
+    foreach ($line in (Read-Log)) {
+        $c = $line.Split(',')
+        if ($c[0] -eq $LogKey -and $c.Count -ge 10) {
+            $script:Seconds = [double]::Parse($c[2], $inv) * 3600
+            $script:Energy.Cpu  = [double]::Parse($c[4], $inv) * 1000
+            $script:Energy.Gpu  = [double]::Parse($c[5], $inv) * 1000
+            $script:Energy.Mon  = [double]::Parse($c[6], $inv) * 1000
+            $script:Energy.Rest = [double]::Parse($c[7], $inv) * 1000
+            $script:Cost = [double]::Parse($c[9], $inv)
+        }
+    }
+}
 
 function Get-TotalWh { $script:Energy.Cpu + $script:Energy.Gpu + $script:Energy.Mon + $script:Energy.Rest }
 
@@ -1211,7 +1236,7 @@ function Save-Log {
     $kwh   = (Get-TotalWh) / 1000
     $avg   = if ($hours -gt 0) { (Get-TotalWh) / $hours } else { 0 }
     $row = @(
-        $BootKey, (Format-Time (Get-Date)),
+        $LogKey, (Format-Time (Get-Date)),
         $hours.ToString("0.0000", $inv), $avg.ToString("0", $inv),
         ($script:Energy.Cpu/1000).ToString("0.00000", $inv), ($script:Energy.Gpu/1000).ToString("0.00000", $inv),
         ($script:Energy.Mon/1000).ToString("0.00000", $inv), ($script:Energy.Rest/1000).ToString("0.00000", $inv),
@@ -1219,7 +1244,7 @@ function Save-Log {
     ) -join ','
     $rows = [Collections.Generic.List[string]]::new()
     $found = $false
-    foreach ($l in (Read-Log)) { if ($l.Split(',')[0] -eq $BootKey) { $rows.Add($row); $found = $true } else { $rows.Add($l) } }
+    foreach ($l in (Read-Log)) { if ($l.Split(',')[0] -eq $LogKey) { $rows.Add($row); $found = $true } else { $rows.Add($l) } }
     if (-not $found) { $rows.Add($row) }
     Write-SafeFile $LogPath ((([string[]](@($Header) + $rows)) -join "`r`n") + "`r`n")
 }
@@ -3363,7 +3388,11 @@ $timer.Add_Tick({
     if (Test-Path $ShowFlag) { Remove-Item $ShowFlag -ErrorAction SilentlyContinue; Show-Meter }
     $eof = Join-Path $Dir "eco-off.flag"; if (Test-Path $eof) { [void](Disable-Eco); Remove-Item $eof -ErrorAction SilentlyContinue }   # من برنامج الإزالة
     try { Test-Update } catch {}
-    if ($script:OutageNote) { $Notifier.Show(10000, $script:OutageNote[0], $script:OutageNote[1], "Info"); $script:OutageNote = $null }
+    if ($script:OutageNote) {
+        $Notifier.Show(10000, $script:OutageNote[0], $script:OutageNote[1], "Info")
+        $script:Notice = $script:OutageNote[2]; $script:NoticeUntil = (Get-Date).AddHours(1)   # كمان جوّا النافذة، لو ما كان حدا قدام الجهاز
+        $script:OutageNote = $null
+    }
     elseif ($script:Recovered.Count -and -not $script:RecoveredShown) { $script:RecoveredShown = $true; $Notifier.Show(8000, (L "رجّعت السجل"), (L "ملف من السجل خرب وقت الانقطاع، ورجّعته من النسخة الاحتياطية."), "Info") }
     $tbf = Join-Path $Dir "test-balloon.flag"; if (Test-Path $tbf) { Remove-Item $tbf -ErrorAction SilentlyContinue; $Notifier.Show(6000, (L "تجربة إشعار"), (L "هيك بتطلع إشعارات العدّاد."), "Info") }
     Update-Meter
