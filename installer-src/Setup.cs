@@ -4,7 +4,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("تثبيت عداد الكهرباء")]
@@ -16,7 +18,12 @@ using System.Windows.Forms;
 static class Setup {
     static readonly Color Bg = ColorTranslator.FromHtml("#1B2529"), Text = ColorTranslator.FromHtml("#E9EDE6"),
         Muted = ColorTranslator.FromHtml("#8C9EA3"), Amber = ColorTranslator.FromHtml("#E8B04A"), Line = ColorTranslator.FromHtml("#2E3D43");
-    static string Dir;
+    static string Dir;      // السجلات والإعدادات (مجلد بالمستندات، المستخدم بيقدر يفتحه)
+    static string AppDir;   // ملفات البرنامج (Program Files، بس الأدمن بيقدر يعدّل فيها)
+    const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerMeterArabic";
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string existing, string replacement, int flags);
+    const int MOVEFILE_DELAY_UNTIL_REBOOT = 4;
     static string TaskName = "PowerMeter";
     static bool Test;
     static string Device = "";   // PC / Laptop
@@ -25,13 +32,26 @@ static class Setup {
     static bool En, DirFixed, Toggle;
     static string T(string ar, string en) { return En ? en : ar; }
     // مجلد البرنامج: الموجود أصلاً، وإلا حسب اللغة
+    static string RegValue(string name) {
+        try {
+            using (RegistryKey hk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey k = hk.OpenSubKey(UninstallKey))
+                return k == null ? null : k.GetValue(name) as string;
+        } catch { return null; }
+    }
+    static bool HasData(string d) { return File.Exists(Path.Combine(d, "settings.json")) || File.Exists(Path.Combine(d, "PowerMeter.ps1")); }
     static void PickDir() {
         if (DirFixed) return;
+        string reg = RegValue("DataLocation");
+        if (!string.IsNullOrEmpty(reg) && Directory.Exists(reg)) { Dir = reg; return; }
         string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         string a = Path.Combine(docs, "عداد الكهرباء"), e = Path.Combine(docs, "Power Meter");
-        if (File.Exists(Path.Combine(a, "PowerMeter.ps1"))) Dir = a;
-        else if (File.Exists(Path.Combine(e, "PowerMeter.ps1"))) Dir = e;
+        if (HasData(a)) Dir = a;
+        else if (HasData(e)) Dir = e;
         else Dir = En ? e : a;
+    }
+    static bool IsUpdate() {
+        return File.Exists(Path.Combine(AppDir, "PowerMeter.ps1")) || File.Exists(Path.Combine(Dir, "PowerMeter.ps1"));
     }
     static bool SavedEnglish() {
         try { return System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(Path.Combine(Dir, "settings.json")), "\"Lang\"\\s*:\\s*\"en\""); } catch { return false; }
@@ -53,9 +73,11 @@ static class Setup {
     [STAThread]
     static int Main(string[] args) {
         Application.EnableVisualStyles();
-        bool langSet = false, uninstall = false, quiet = false;
+        bool langSet = false, uninstall = false, quiet = false, fromTemp = false;
         foreach (string a in args) {
             if (a == "/uninstall") uninstall = true;
+            else if (a == "/fromtemp") fromTemp = true;
+            else if (a.StartsWith("/appdir:")) AppDir = a.Substring(8);
             else if (a == "/quiet") quiet = true;
             else if (a.StartsWith("/dir:")) { Dir = a.Substring(5); DirFixed = true; }
             else if (a.StartsWith("/task:")) { TaskName = a.Substring(6); Test = true; }
@@ -64,9 +86,26 @@ static class Setup {
             else if (a == "/deletedata") KeepData = false;
         }
         PickDir();
+        if (string.IsNullOrEmpty(AppDir)) AppDir = Test ? Path.Combine(Dir, "app") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Power Meter");
         if (!langSet) En = SavedEnglish();
-        if (quiet) { string err = uninstall ? DoUninstall(false) : DoInstall(); Console.WriteLine(err ?? "OK"); return err == null ? 0 : 1; }
-        if (uninstall) return RunUninstallUi();
+        // الإزالة ما بتقدر تمسح مجلد البرنامج وهي شغّالة منه: بتنسخ حالها لمجلد مؤقت وبتكمّل من هناك
+        if (uninstall && !fromTemp) {
+            string tmp = Path.Combine(Path.GetTempPath(), "PowerMeter-Uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
+            File.Copy(Application.ExecutablePath, tmp, true);
+            string fwd = "/fromtemp \"/dir:" + Dir + "\" \"/appdir:" + AppDir + "\"";
+            foreach (string a in args) if (!a.StartsWith("/dir:") && !a.StartsWith("/appdir:")) fwd += " \"" + a + "\"";
+            ProcessStartInfo rp = new ProcessStartInfo(tmp, fwd); rp.UseShellExecute = false;
+            using (Process child = Process.Start(rp)) {
+                if (!quiet) return 0;
+                child.WaitForExit(); return child.ExitCode;
+            }
+        }
+        if (quiet) { string err = uninstall ? DoUninstall(!KeepData) : DoInstall(); if (uninstall) ScheduleSelfDelete(); Console.WriteLine(err ?? "OK"); return err == null ? 0 : 1; }
+        if (uninstall) {
+            int urc = RunUninstallUi();
+            ScheduleSelfDelete();
+            return urc;
+        }
         int rc;
         do { Toggle = false; rc = RunInstallUi(); if (Toggle) { En = !En; PickDir(); } } while (Toggle);
         return rc;
@@ -94,7 +133,7 @@ static class Setup {
     }
 
     static int RunInstallUi() {
-        bool update = File.Exists(Path.Combine(Dir, "PowerMeter.ps1"));
+        bool update = IsUpdate();
         int dy = update ? 34 : 0;   // بالتحديث في خانة زيادة
         Form f = NewForm(T("عداد الكهرباء", "Power Meter"), 354 + dy);
         NewLabel(f, T("© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة. 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa. All rights reserved. 0597192134"), 324 + dy, 20, new Font("Segoe UI", 8.5f), Muted);
@@ -103,9 +142,9 @@ static class Setup {
         lang.Click += delegate { Toggle = true; f.Close(); };
         NewLabel(f, update ? T("تحديث عداد الكهرباء", "Update Power Meter") : T("تثبيت عداد الكهرباء", "Install Power Meter"), 22, 36, new Font("Segoe UI", 15f, FontStyle.Bold), Text);
         NewLabel(f, T("برنامج بسيط بيحسب سحب الكهربا وتكلفتها من أول ما يشتغل الجهاز.\n" +
-            "رح يتثبت بمجلد \"عداد الكهرباء\" بالمستندات، ويشتغل لحاله مع الويندوز، وأيقونته جنب الساعة.",
+            "البرنامج بيتثبت بـ Program Files، والسجلات والتقارير بمجلد \"" + Path.GetFileName(Dir) + "\" بالمستندات. بيشتغل لحاله مع الويندوز وأيقونته جنب الساعة.",
             "Tracks your PC's power draw and what it costs.\n" +
-            "It installs in the \"" + Path.GetFileName(Dir) + "\" folder in Documents and starts with Windows. Its icon sits next to the clock.") +
+            "The app goes in Program Files, and its logs and reports in the \"" + Path.GetFileName(Dir) + "\" folder in Documents. It starts with Windows. Its icon sits next to the clock.") +
             (update ? T("\nالنسخة القديمة بتنشال وبتنحط الجديدة مكانها، وإعداداتك بتضل.", "\nThe old version is removed and replaced. Your settings are kept.") : ""), 66, 96, f.Font, Muted);
         NewLabel(f, T("شو نوع الجهاز؟", "What kind of device is this?"), 166, 24, new Font("Segoe UI", 10f, FontStyle.Bold), Text);
         string guess = GuessDevice();
@@ -170,15 +209,46 @@ static class Setup {
             else { status.Text = T("صار خطأ: ", "Error: ") + err; cancel.Enabled = true; }
         };
         Application.Run(f);
-        // Uninstall.exe بيمسح حاله بعد ما يسكّر
-        if (done) {
-            string self = Application.ExecutablePath;
-            string cmd = "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + self + "\"" +
-                (keep.Checked ? "" : " & rmdir \"" + Dir + "\"");
-            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmd); psi.CreateNoWindow = true; psi.WindowStyle = ProcessWindowStyle.Hidden; psi.UseShellExecute = false;
-            Process.Start(psi);
-        }
         return 0;
+    }
+    // إذا انعملت إزالة وبعدها تثبيت قبل إعادة التشغيل: بنلغي الحذف المجدول لمجلد البرنامج عشان ما ينحذف من النسخة الجديدة
+    static void CancelPendingDeletes() {
+        try {
+            using (RegistryKey hk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey k = hk.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager", true)) {
+                string[] ops = k == null ? null : k.GetValue("PendingFileRenameOperations") as string[];
+                if (ops == null) return;
+                string full = Path.GetFullPath(AppDir).TrimEnd('\\');
+                System.Collections.Generic.List<string> keep = new System.Collections.Generic.List<string>();
+                bool changed = false;
+                for (int i = 0; i + 1 < ops.Length; i += 2) {   // أزواج: الملف، ووين ينتقل (فاضي = حذف)
+                    string src = ops[i].TrimStart('*', '1');
+                    if (src.StartsWith(@"\??\")) src = src.Substring(4);
+                    bool ours = ops[i + 1].Length == 0 && (src.Equals(full, StringComparison.OrdinalIgnoreCase) || src.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase));
+                    if (ours) { changed = true; continue; }
+                    keep.Add(ops[i]); keep.Add(ops[i + 1]);
+                }
+                if (ops.Length % 2 == 1) keep.Add(ops[ops.Length - 1]);   // ما بنضيّع أي إشي ما بنفهمه
+                if (!changed) return;
+                if (keep.Count == 0) k.DeleteValue("PendingFileRenameOperations", false);
+                else k.SetValue("PendingFileRenameOperations", keep.ToArray(), RegistryValueKind.MultiString);
+            }
+        } catch { }
+    }
+    // Uninstall.exe الأصلي ممكن يكون لسا شغّال (بالوضع الصامت بيستنى النسخة المؤقتة): بنحاول كم ثانية، وإلا بينحذف هو والمجلد مع أول إعادة تشغيل
+    static void CleanupAppDir() {
+        if (string.IsNullOrEmpty(AppDir) || !Directory.Exists(AppDir) || File.Exists(Path.Combine(AppDir, "PowerMeter.ps1"))) return;
+        string un = Path.Combine(AppDir, "Uninstall.exe");
+        for (int i = 0; i < 10 && File.Exists(un); i++) { try { File.Delete(un); } catch { Thread.Sleep(500); } }
+        if (File.Exists(un)) { try { MoveFileEx(un, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { } }
+        try { Directory.Delete(AppDir, false); } catch { try { MoveFileEx(AppDir, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { } }
+    }
+    // النسخة المؤقتة من برنامج الإزالة بتنحذف مع أول إعادة تشغيل (نفس طريقة برامج التثبيت المعروفة)
+    static void ScheduleSelfDelete() {
+        CleanupAppDir();
+        string self = Application.ExecutablePath;
+        if (!self.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)) return;
+        try { MoveFileEx(self, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
     }
 
     static int RunHidden(string exe, string args) {
@@ -195,9 +265,12 @@ static class Setup {
     }
 
     // ملفات البرنامج القديمة (مش بيانات المستخدم): بتنشال قبل ما تنحط الجديدة
-    static readonly string[] OldFiles = { "PowerMeter.ps1", "open.ps1", "install.ps1", "uninstall.ps1", "PowerMeter.exe", "app-icon.png", "LICENSE", "THIRD-PARTY.txt", "show.flag", "install-log.txt", "فتح عداد الكهرباء.vbs" };
+    static readonly string[] OldFiles = { "PowerMeter.ps1", "open.ps1", "install.ps1", "uninstall.ps1", "PowerMeter.exe", "Uninstall.exe", "app-icon.png", "LICENSE", "THIRD-PARTY.txt", "show.flag", "install-log.txt", "فتح عداد الكهرباء.vbs" };
     static readonly string[] OldDirs = { "LHM", "PawnIO", "PresentMon" };
     static void RemoveOld() {
+        // مجلد البرنامج بـ Program Files بينشال كله وبتنحط النسخة الجديدة
+        try { if (Directory.Exists(AppDir)) Directory.Delete(AppDir, true); } catch { }
+        // النسخ 1.2 وقبل كانت تحط ملفات البرنامج مع البيانات بالمستندات
         foreach (string n in OldFiles) { try { File.Delete(Path.Combine(Dir, n)); } catch { } }
         foreach (string n in OldDirs) { try { string d = Path.Combine(Dir, n); if (Directory.Exists(d)) Directory.Delete(d, true); } catch { } }
         if (!KeepData) {
@@ -211,18 +284,20 @@ static class Setup {
             StopMeter();
             foreach (Process pm in Process.GetProcessesByName("PresentMon")) { try { pm.Kill(); pm.WaitForExit(3000); } catch { } }
             RemoveOld();
+            Directory.CreateDirectory(AppDir);
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             using (ZipArchive zip = new ZipArchive(s, ZipArchiveMode.Read)) {
                 foreach (ZipArchiveEntry e in zip.Entries) {
-                    string target = Path.GetFullPath(Path.Combine(Dir, e.FullName));
-                    if (!target.StartsWith(Path.GetFullPath(Dir), StringComparison.OrdinalIgnoreCase)) continue;
+                    string target = Path.GetFullPath(Path.Combine(AppDir, e.FullName));
+                    if (!target.StartsWith(Path.GetFullPath(AppDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
                     if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(target); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     e.ExtractToFile(target, true);
                 }
             }
-            File.Copy(Application.ExecutablePath, Path.Combine(Dir, "Uninstall.exe"), true);
-            string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Dir, "install.ps1") + "\" -Dir \"" + Dir + "\"";
+            File.Copy(Application.ExecutablePath, Path.Combine(AppDir, "Uninstall.exe"), true);
+            CancelPendingDeletes();
+            string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(AppDir, "install.ps1") + "\" -Dir \"" + Dir + "\" -AppDir \"" + AppDir + "\"";
             if (Device == "PC" || Device == "Laptop") args += " -Device " + Device;
             args += " -Lang " + (En ? "en" : "ar");
             if (Test) args += " -TaskName \"" + TaskName + "\" -Test";
@@ -234,12 +309,13 @@ static class Setup {
 
     static string DoUninstall(bool deleteData) {
         try {
-            string ps = Path.Combine(Dir, "uninstall.ps1");
+            string ps = Path.Combine(AppDir, "uninstall.ps1");
+            if (!File.Exists(ps)) ps = Path.Combine(Dir, "uninstall.ps1");   // نسخة قديمة
             if (!File.Exists(ps)) return T("ما لقيت ملف الإزالة", "The uninstall file is missing");
             string tmp = Path.Combine(Path.GetTempPath(), "pm_uninstall.ps1");
             File.Copy(ps, tmp, true);
             File.Delete(ps);
-            RunHidden(PsExe, "-NoProfile -ExecutionPolicy Bypass -File \"" + tmp + "\" -Dir \"" + Dir + "\" -TaskName \"" + TaskName + "\"" + (deleteData ? " -DeleteData" : ""));
+            RunHidden(PsExe, "-NoProfile -ExecutionPolicy Bypass -File \"" + tmp + "\" -Dir \"" + Dir + "\" -AppDir \"" + AppDir + "\" -TaskName \"" + TaskName + "\"" + (deleteData ? " -DeleteData" : ""));
             try { File.Delete(tmp); } catch { }
             return null;
         } catch (Exception ex) { return ex.Message; }

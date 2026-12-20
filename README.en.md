@@ -74,6 +74,8 @@ The laptop options have not been tested on a real laptop yet. If you find a prob
 
 The file is not code-signed, so Windows may show a warning first.
 
+The app goes in `C:\Program Files\Power Meter` (only admins can change it). Logs, reports and settings go in the "Power Meter" folder in Documents.
+
 **Update:** the app checks for a new version once a day and notifies you, or you can check yourself under ⚙, then "Check for updates". If there is one, it downloads it and opens the installer, which removes the old version and puts the new one in its place. You choose whether to keep or delete your old logs and reports. Your settings stay. (From version 1.1 on. If you have 1.0, run the new installer over it.)
 
 **Uninstall:** Windows Settings, then Apps.

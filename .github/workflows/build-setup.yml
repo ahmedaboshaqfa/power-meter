@@ -1,0 +1,82 @@
+# Builds PowerMeter-Setup.exe on every push to main.
+# The file is kept as a workflow artifact, and also on the "latest-build" pre-release.
+# The app's update check reads /releases/latest, which skips pre-releases, so installed meters
+# are not offered these test builds. Publish a real release (tag vX.Y) by hand as before.
+name: Build setup
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-setup
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download third-party files (pinned, checked by SHA-256)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $tmp = Join-Path $env:RUNNER_TEMP 'thirdparty'; New-Item -ItemType Directory $tmp -Force | Out-Null
+          $files = @(
+            @{ Url = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip'; Sha = '086d9f1b5a99e643edc2cfaaac16051685b551e4c5ac0b32a57c58c0e529c001' },
+            @{ Url = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'; Sha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a' },
+            @{ Url = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'; Sha = '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032' }
+          )
+          foreach ($f in $files) {
+            $out = Join-Path $tmp ([IO.Path]::GetFileName($f.Url))
+            Invoke-WebRequest $f.Url -OutFile $out -UseBasicParsing
+            $h = (Get-FileHash $out -Algorithm SHA256).Hash
+            if ($h -ne $f.Sha) { throw "SHA-256 mismatch for $out ($h)" }
+          }
+          New-Item -ItemType Directory LHM, PawnIO, PresentMon -Force | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead((Join-Path $tmp 'LibreHardwareMonitor.zip'))
+          foreach ($e in $z.Entries) { if ($e.FullName -notmatch '/' -and $e.Name -like '*.dll') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path (Resolve-Path LHM) $e.Name), $true) } }
+          $z.Dispose()
+          Copy-Item (Join-Path $tmp 'PresentMon-2.6.1-x64.exe') 'PresentMon\PresentMon.exe'
+          Copy-Item (Join-Path $tmp 'PawnIO_setup.exe') 'PawnIO\PawnIO_setup.exe'
+
+      - name: Build installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\installer-src\build.ps1
+          $built = Get-ChildItem installer-src\build -Filter *.exe | Where-Object { $_.Name -ne 'SetupTest.exe' } | Select-Object -First 1
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item $built.FullName 'dist\PowerMeter-Setup.exe'
+          $sha = (Get-FileHash 'dist\PowerMeter-Setup.exe' -Algorithm SHA256).Hash.ToLower()
+          "SETUP_SHA256=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "PowerMeter-Setup.exe SHA-256: $sha"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PowerMeter-Setup-${{ github.sha }}
+          path: dist/PowerMeter-Setup.exe
+          if-no-files-found: error
+
+      - name: Update the latest-build pre-release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $tag = 'latest-build'
+          gh release delete $tag --yes --cleanup-tag 2>$null
+          $ErrorActionPreference = 'Stop'
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $notes = "Test build from commit $short on main. Not offered to installed meters.`n`nSHA-256: ``$env:SETUP_SHA256``"
+          gh release create $tag 'dist\PowerMeter-Setup.exe' --prerelease --target $env:GITHUB_SHA --title "Latest build ($short)" --notes $notes
+          if ($LASTEXITCODE) { throw "gh release create failed" }
