@@ -211,8 +211,41 @@ static class Setup {
         Application.Run(f);
         return 0;
     }
+    // إذا انعملت إزالة وبعدها تثبيت قبل إعادة التشغيل: بنلغي الحذف المجدول لمجلد البرنامج عشان ما ينحذف من النسخة الجديدة
+    static void CancelPendingDeletes() {
+        try {
+            using (RegistryKey hk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey k = hk.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager", true)) {
+                string[] ops = k == null ? null : k.GetValue("PendingFileRenameOperations") as string[];
+                if (ops == null) return;
+                string full = Path.GetFullPath(AppDir).TrimEnd('\\');
+                System.Collections.Generic.List<string> keep = new System.Collections.Generic.List<string>();
+                bool changed = false;
+                for (int i = 0; i + 1 < ops.Length; i += 2) {   // أزواج: الملف، ووين ينتقل (فاضي = حذف)
+                    string src = ops[i].TrimStart('*', '1');
+                    if (src.StartsWith(@"\??\")) src = src.Substring(4);
+                    bool ours = ops[i + 1].Length == 0 && (src.Equals(full, StringComparison.OrdinalIgnoreCase) || src.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase));
+                    if (ours) { changed = true; continue; }
+                    keep.Add(ops[i]); keep.Add(ops[i + 1]);
+                }
+                if (ops.Length % 2 == 1) keep.Add(ops[ops.Length - 1]);   // ما بنضيّع أي إشي ما بنفهمه
+                if (!changed) return;
+                if (keep.Count == 0) k.DeleteValue("PendingFileRenameOperations", false);
+                else k.SetValue("PendingFileRenameOperations", keep.ToArray(), RegistryValueKind.MultiString);
+            }
+        } catch { }
+    }
+    // Uninstall.exe الأصلي ممكن يكون لسا شغّال (بالوضع الصامت بيستنى النسخة المؤقتة): بنحاول كم ثانية، وإلا بينحذف هو والمجلد مع أول إعادة تشغيل
+    static void CleanupAppDir() {
+        if (string.IsNullOrEmpty(AppDir) || !Directory.Exists(AppDir) || File.Exists(Path.Combine(AppDir, "PowerMeter.ps1"))) return;
+        string un = Path.Combine(AppDir, "Uninstall.exe");
+        for (int i = 0; i < 10 && File.Exists(un); i++) { try { File.Delete(un); } catch { Thread.Sleep(500); } }
+        if (File.Exists(un)) { try { MoveFileEx(un, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { } }
+        try { Directory.Delete(AppDir, false); } catch { try { MoveFileEx(AppDir, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { } }
+    }
     // النسخة المؤقتة من برنامج الإزالة بتنحذف مع أول إعادة تشغيل (نفس طريقة برامج التثبيت المعروفة)
     static void ScheduleSelfDelete() {
+        CleanupAppDir();
         string self = Application.ExecutablePath;
         if (!self.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)) return;
         try { MoveFileEx(self, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
@@ -263,6 +296,7 @@ static class Setup {
                 }
             }
             File.Copy(Application.ExecutablePath, Path.Combine(AppDir, "Uninstall.exe"), true);
+            CancelPendingDeletes();
             string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(AppDir, "install.ps1") + "\" -Dir \"" + Dir + "\" -AppDir \"" + AppDir + "\"";
             if (Device == "PC" || Device == "Laptop") args += " -Device " + Device;
             args += " -Lang " + (En ? "en" : "ar");
