@@ -322,7 +322,7 @@ function Get-PartLabel([string]$nm) {
 }
 $Currency = L $CsvCurrency
 # صاحب البرنامج والحقوق
-$AppVersion = "1.2"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
+$AppVersion = "1.2.1"; $OwnerName = L "م. أحمد أبو شقفة"; $OwnerPhone = "0597192134"; $OwnerYear = "2026"
 
 # نسخة وحدة بس من البرنامج حتى ما ينحسب الاستهلاك مرتين
 $created = $false
