@@ -141,13 +141,13 @@ static class Setup {
         lang.Height = 30; lang.Font = new Font("Segoe UI", 9f);
         lang.Click += delegate { Toggle = true; f.Close(); };
         NewLabel(f, update ? T("تحديث عداد الكهرباء", "Update Power Meter") : T("تثبيت عداد الكهرباء", "Install Power Meter"), 22, 36, new Font("Segoe UI", 15f, FontStyle.Bold), Text);
-        NewLabel(f, T("برنامج بسيط بيحسب سحب الكهربا وتكلفتها من أول ما يشتغل الجهاز.\n" +
-            "البرنامج بيتثبت بـ Program Files، والسجلات والتقارير بمجلد \"" + Path.GetFileName(Dir) + "\" بالمستندات. بيشتغل لحاله مع الويندوز وأيقونته جنب الساعة.\n" +
-            "وبيثبّت درايفر PawnIO المفتوح المصدر عشان يقرأ حرارة المعالج.",
-            "Tracks your PC's power draw and what it costs.\n" +
-            "The app goes in Program Files, and its logs and reports in the \"" + Path.GetFileName(Dir) + "\" folder in Documents. It starts with Windows. Its icon sits next to the clock.\n" +
-            "It also installs the open-source PawnIO driver to read the CPU temperature.") +
-            (update ? T("\nالنسخة القديمة بتنشال وبتنحط الجديدة مكانها، وإعداداتك بتضل.", "\nThe old version is removed and replaced. Your settings are kept.") : ""), 66, 96, f.Font, Muted);
+        NewLabel(f, T("بيحسب سحب الكهربا وتكلفتها، وبيشتغل لحاله مع الويندوز.\n" +
+            "البرنامج بينحط بـ Program Files، وسجلاتك بتنحفظ بالمستندات.\n" +
+            "وبيثبّت درايفر PawnIO المفتوح المصدر لحرارة المعالج.",
+            "Tracks your PC's power draw and cost, and starts with Windows.\n" +
+            "The app goes in Program Files, and its logs in Documents\\" + Path.GetFileName(Dir) + ".\n" +
+            "It also installs the open-source PawnIO driver for CPU temperature.") +
+            (update ? T("\nالنسخة القديمة بتنشال وبتنحط الجديدة، وإعداداتك وسجلاتك بتضل.", "\nThe old version is replaced. Your settings and logs are kept.") : ""), 66, 96, f.Font, Muted);
         NewLabel(f, T("شو نوع الجهاز؟", "What kind of device is this?"), 166, 24, new Font("Segoe UI", 10f, FontStyle.Bold), Text);
         string guess = GuessDevice();
         RadioButton rPc = new RadioButton(); rPc.Text = T("كمبيوتر مكتبي", "Desktop PC"); rPc.Location = new Point(En ? 24 : 216, 194); rPc.Size = new Size(180, 28); rPc.ForeColor = Text; f.Controls.Add(rPc);
