@@ -80,6 +80,8 @@ The app goes in `C:\Program Files\Power Meter` (only admins can change it). Logs
 
 **Uninstall:** Windows Settings, then Apps.
 
+The installer is built automatically on GitHub from the source published here. See the [code signing policy](CODE_SIGNING.md).
+
 ## How accurate is it?
 
 | Part | Where the number comes from |
@@ -115,11 +117,15 @@ Your logs stay on your PC. The app goes online in two cases only:
 
 The app is a single PowerShell 5.1 script (`PowerMeter.ps1`), and the installer is C#. To build:
 
-1. Put LibreHardwareMonitor in `LHM`, `PawnIO_setup.exe` in `PawnIO` and `PresentMon.exe` in `PresentMon`. Links are in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+1. Run `installer-src\fetch-deps.ps1`. It downloads LibreHardwareMonitor, PawnIO and PresentMon from their official GitHub releases and checks each file against a pinned SHA-256.
 2. Run `installer-src\build.ps1`.
+
+The installer on the releases page is built by GitHub Actions from this source. See the [code signing policy](CODE_SIGNING.md).
 
 ## Rights
 
-© 2026 Eng. Ahmed Abo Shaqfa, phone 0597192134. All rights reserved. See [LICENSE](LICENSE).
+© 2026 Eng. Ahmed Abo Shaqfa, phone 0597192134.
+
+Power Meter is open source under the MIT license: you can use, copy, change and share it for free, as long as you keep the copyright line and the license text. See [LICENSE](LICENSE).
 
 The app uses LibreHardwareMonitor, PresentMon and PawnIO. Each keeps its own license, listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).

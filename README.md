@@ -82,6 +82,8 @@
 
 **الحذف:** من إعدادات الويندوز ثم التطبيقات.
 
+ملف التثبيت بينبنى تلقائياً على GitHub من الكود المنشور هون. التفاصيل بـ [سياسة التوقيع](CODE_SIGNING.md).
+
 ## قديش الحسبة دقيقة؟
 
 | القطعة | من وين الرقم |
@@ -117,12 +119,16 @@
 
 البرنامج سكربت PowerShell 5.1 واحد (`PowerMeter.ps1`)، وملف التثبيت C#. للبناء:
 
-1. حط LibreHardwareMonitor بمجلد `LHM`، و`PawnIO_setup.exe` بمجلد `PawnIO`، و`PresentMon.exe` بمجلد `PresentMon`. الروابط بملف [THIRD-PARTY.txt](THIRD-PARTY.txt).
+1. شغّل `installer-src\fetch-deps.ps1`. بينزّل LibreHardwareMonitor وPawnIO وPresentMon من صفحاتهم الرسمية على GitHub، وبيتأكد إن كل ملف مطابق للبصمة المكتوبة.
 2. شغّل `installer-src\build.ps1`.
+
+ملف التثبيت اللي على صفحة الإصدارات بينبنى تلقائياً على GitHub Actions من هالكود نفسه. شوف [سياسة التوقيع](CODE_SIGNING.md).
 
 ## الحقوق
 
-© 2026 م. أحمد أبو شقفة، جوال <bdi dir="ltr">0597192134</bdi>. جميع الحقوق محفوظة، والتفاصيل بملف [LICENSE](LICENSE).
+© 2026 م. أحمد أبو شقفة، جوال <bdi dir="ltr">0597192134</bdi>.
+
+البرنامج مفتوح المصدر برخصة MIT: بتقدر تستعمله وتنسخه وتعدّل عليه وتنشره ببلاش، بشرط تخلي سطر الحقوق ونص الرخصة. التفاصيل بملف [LICENSE](LICENSE).
 
 البرنامج بيستعمل LibreHardwareMonitor وPresentMon وPawnIO، وكل واحد إله رخصته بملف [THIRD-PARTY.txt](THIRD-PARTY.txt).
 

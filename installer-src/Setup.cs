@@ -12,7 +12,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("تثبيت عداد الكهرباء")]
 [assembly: AssemblyProduct("عداد الكهرباء")]
 [assembly: AssemblyCompany("م. أحمد أبو شقفة")]
-[assembly: AssemblyCopyright("© 2026 م. أحمد أبو شقفة، 0597192134. جميع الحقوق محفوظة")]
+[assembly: AssemblyCopyright("© 2026 م. أحمد أبو شقفة، 0597192134. مفتوح المصدر برخصة MIT")]
 [assembly: AssemblyVersion("1.2.0.0")]
 
 static class Setup {
@@ -136,15 +136,17 @@ static class Setup {
         bool update = IsUpdate();
         int dy = update ? 34 : 0;   // بالتحديث في خانة زيادة
         Form f = NewForm(T("عداد الكهرباء", "Power Meter"), 354 + dy);
-        NewLabel(f, T("© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة. 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa. All rights reserved. 0597192134"), 324 + dy, 20, new Font("Segoe UI", 8.5f), Muted);
+        NewLabel(f, T("© 2026 م. أحمد أبو شقفة · رخصة MIT · 0597192134", "© 2026 Eng. Ahmed Abo Shaqfa · MIT license · 0597192134"), 324 + dy, 20, new Font("Segoe UI", 8.5f), Muted);
         Button lang = NewButton(f, En ? "العربية" : "English", 316, 22, 80, false);
         lang.Height = 30; lang.Font = new Font("Segoe UI", 9f);
         lang.Click += delegate { Toggle = true; f.Close(); };
         NewLabel(f, update ? T("تحديث عداد الكهرباء", "Update Power Meter") : T("تثبيت عداد الكهرباء", "Install Power Meter"), 22, 36, new Font("Segoe UI", 15f, FontStyle.Bold), Text);
         NewLabel(f, T("برنامج بسيط بيحسب سحب الكهربا وتكلفتها من أول ما يشتغل الجهاز.\n" +
-            "البرنامج بيتثبت بـ Program Files، والسجلات والتقارير بمجلد \"" + Path.GetFileName(Dir) + "\" بالمستندات. بيشتغل لحاله مع الويندوز وأيقونته جنب الساعة.",
+            "البرنامج بيتثبت بـ Program Files، والسجلات والتقارير بمجلد \"" + Path.GetFileName(Dir) + "\" بالمستندات. بيشتغل لحاله مع الويندوز وأيقونته جنب الساعة.\n" +
+            "وبيثبّت درايفر PawnIO المفتوح المصدر عشان يقرأ حرارة المعالج.",
             "Tracks your PC's power draw and what it costs.\n" +
-            "The app goes in Program Files, and its logs and reports in the \"" + Path.GetFileName(Dir) + "\" folder in Documents. It starts with Windows. Its icon sits next to the clock.") +
+            "The app goes in Program Files, and its logs and reports in the \"" + Path.GetFileName(Dir) + "\" folder in Documents. It starts with Windows. Its icon sits next to the clock.\n" +
+            "It also installs the open-source PawnIO driver to read the CPU temperature.") +
             (update ? T("\nالنسخة القديمة بتنشال وبتنحط الجديدة مكانها، وإعداداتك بتضل.", "\nThe old version is removed and replaced. Your settings are kept.") : ""), 66, 96, f.Font, Muted);
         NewLabel(f, T("شو نوع الجهاز؟", "What kind of device is this?"), 166, 24, new Font("Segoe UI", 10f, FontStyle.Bold), Text);
         string guess = GuessDevice();

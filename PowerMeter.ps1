@@ -305,6 +305,7 @@ FPS (الفريمات) => FPS
 عم ينزل التحديث... => Downloading the update...
 ما زبط تنزيل التحديث. جرّب كمان شوي. => The update didn't download. Try again in a while.
 جميع الحقوق محفوظة => All rights reserved
+مفتوح المصدر برخصة MIT => Open source under the MIT license
 الجوال: {0} => Phone: {0}
 الإصدار {0} => Version {0}
 بيستعمل LibreHardwareMonitor و PresentMon و PawnIO، وحقوقهم لأصحابهم. => Uses LibreHardwareMonitor, PresentMon and PawnIO, which belong to their owners.
@@ -1469,7 +1470,7 @@ $(Get-CompareHtml)
 $(Get-OutageHtml)
 $($tables.ToString())
 <footer>$(L 'التكلفة محسوبة بسعر الكيلو وقت الاستهلاك. الأرقام الكاملة بملف «الملخص اليومي.csv».')</footer>
-<footer>© $OwnerYear $OwnerName · $(L 'جميع الحقوق محفوظة') · <bdi dir="ltr">$OwnerPhone</bdi></footer>
+<footer>© $OwnerYear $OwnerName · $(L 'مفتوح المصدر برخصة MIT') · <bdi dir="ltr">$OwnerPhone</bdi></footer>
 </main></body></html>
 "@
     try { [IO.File]::WriteAllText($ReportPath, $html, $Utf8Bom); $true } catch { $false }
@@ -3361,7 +3362,7 @@ function Show-AboutDialog {
     $dlg.Controls.Add((New-DlgLabel (L "عدّاد الكهرباء") 16 14 200 26 $C.Amber $F.Title))
     $dlg.Controls.Add((New-DlgLabel ((L "الإصدار {0}") -f $AppVersion) 16 40 304 20 $C.Muted $F.Small))
     $dlg.Controls.Add((New-DlgLabel "© $OwnerYear $OwnerName" 16 72 304 24 $C.Text $F.Title))
-    $dlg.Controls.Add((New-DlgLabel (L "جميع الحقوق محفوظة") 16 96 304 22 $C.Text $F.Label))
+    $dlg.Controls.Add((New-DlgLabel (L "مفتوح المصدر برخصة MIT") 16 96 304 22 $C.Text $F.Label))
     $dlg.Controls.Add((New-DlgLabel ((L "الجوال: {0}") -f $OwnerPhone) 16 120 304 22 $C.Text $F.Label))
     $dlg.Controls.Add((New-DlgLabel ((L "المعالج: {0}") -f (Get-SourceText 'cpu')) 16 150 304 22 $C.Muted $F.Small))
     $dlg.Controls.Add((New-DlgLabel ((L "الكرت: {0}") -f (Get-SourceText 'gpu')) 16 172 304 22 $C.Muted $F.Small))

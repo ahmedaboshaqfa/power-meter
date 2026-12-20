@@ -21,4 +21,8 @@ PawnIO/
 PresentMon/
 # ناتج البناء
 installer-src/build/
+installer-src/deps-cache/
 *.exe
+# نسخ البرنامج المثبّت بنفس المجلد (المصدر بـ installer-src)
+/install.ps1
+/uninstall.ps1

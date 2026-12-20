@@ -1,15 +1,24 @@
-© 2026 م. أحمد أبو شقفة. جميع الحقوق محفوظة.
-الجوال: 0597192134
+MIT License
 
-هذا البرنامج وكوده ملك لصاحبه. لا يجوز نسخه أو تعديله أو إعادة نشره أو بيعه بدون إذن خطي منه.
+Copyright (c) 2026 Eng. Ahmed Abo Shaqfa (م. أحمد أبو شقفة)
 
-----------------------------------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-Copyright (c) 2026 Eng. Ahmed Abo Shaqfa. All rights reserved.
-Phone: 0597192134
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-This software and its source code belong to their owner. Copying, modifying,
-redistributing or selling them is not allowed without written permission.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-The third-party tools listed in THIRD-PARTY.txt are not covered by this notice.
-They keep their own licenses.
+The third-party tools listed in THIRD-PARTY.txt are not covered by this
+license. They keep their own licenses.

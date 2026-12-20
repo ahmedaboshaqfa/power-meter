@@ -1,19 +1,25 @@
-# Builds PowerMeter-Setup.exe on every push to main.
-# The file is kept as a workflow artifact, and also on the "latest-build" pre-release.
-# The app's update check reads /releases/latest, which skips pre-releases, so installed meters
-# are not offered these test builds. Publish a real release (tag vX.Y) by hand as before.
+# Builds PowerMeter-Setup.exe from this repository's source on a clean GitHub runner.
+# Third-party tools are downloaded from their official releases and checked against pinned SHA-256 hashes
+# (installer-src/fetch-deps.ps1).
+# - Push to main: the file is kept as a workflow artifact and on the "latest-build" pre-release.
+#   The app's update check reads /releases/latest, which skips pre-releases, so installed meters
+#   are not offered these test builds.
+# - Tag vX.Y: the same build, and it is signed through SignPath once the repository variable
+#   SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN are set (see CODE_SIGNING.md).
 name: Build setup
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
-  group: build-setup
+  group: build-setup-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,29 +30,7 @@ jobs:
 
       - name: Download third-party files (pinned, checked by SHA-256)
         shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $tmp = Join-Path $env:RUNNER_TEMP 'thirdparty'; New-Item -ItemType Directory $tmp -Force | Out-Null
-          $files = @(
-            @{ Url = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip'; Sha = '086d9f1b5a99e643edc2cfaaac16051685b551e4c5ac0b32a57c58c0e529c001' },
-            @{ Url = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'; Sha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a' },
-            @{ Url = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'; Sha = '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032' }
-          )
-          foreach ($f in $files) {
-            $out = Join-Path $tmp ([IO.Path]::GetFileName($f.Url))
-            Invoke-WebRequest $f.Url -OutFile $out -UseBasicParsing
-            $h = (Get-FileHash $out -Algorithm SHA256).Hash
-            if ($h -ne $f.Sha) { throw "SHA-256 mismatch for $out ($h)" }
-          }
-          New-Item -ItemType Directory LHM, PawnIO, PresentMon -Force | Out-Null
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [IO.Compression.ZipFile]::OpenRead((Join-Path $tmp 'LibreHardwareMonitor.zip'))
-          foreach ($e in $z.Entries) { if ($e.FullName -notmatch '/' -and $e.Name -like '*.dll') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path (Resolve-Path LHM) $e.Name), $true) } }
-          $z.Dispose()
-          Copy-Item (Join-Path $tmp 'PresentMon-2.6.1-x64.exe') 'PresentMon\PresentMon.exe'
-          Copy-Item (Join-Path $tmp 'PawnIO_setup.exe') 'PawnIO\PawnIO_setup.exe'
+        run: .\installer-src\fetch-deps.ps1
 
       - name: Build installer
         shell: powershell
@@ -61,6 +45,7 @@ jobs:
           "PowerMeter-Setup.exe SHA-256: $sha"
 
       - name: Upload artifact
+        id: upload-unsigned
         uses: actions/upload-artifact@v7
         with:
           name: PowerMeter-Setup-${{ github.sha }}
@@ -68,6 +53,7 @@ jobs:
           if-no-files-found: error
 
       - name: Update the latest-build pre-release
+        if: ${{ github.ref == 'refs/heads/main' }}
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,3 +66,23 @@ jobs:
           $notes = "Test build from commit $short on main. Not offered to installed meters.`n`nSHA-256: ``$env:SETUP_SHA256``"
           gh release create $tag 'dist\PowerMeter-Setup.exe' --prerelease --target $env:GITHUB_SHA --title "Latest build ($short)" --notes $notes
           if ($LASTEXITCODE) { throw "gh release create failed" }
+
+      - name: Sign with SignPath
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: power-meter
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Upload signed installer
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PowerMeter-Setup-signed
+          path: signed
+          if-no-files-found: error
