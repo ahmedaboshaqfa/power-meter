@@ -1,4 +1,7 @@
-﻿param([switch]$Tray)
+﻿param([switch]$Tray, [string]$DataDir)
+# البرنامج بمجلد محمي (Program Files) والبيانات (السجلات والإعدادات) بمجلد المستخدم
+$AppDir = $PSScriptRoot
+if (-not $DataDir) { $DataDir = $PSScriptRoot }
 # ================== الإعدادات ==================
 $DefaultPrice = 30        # سعر الكيلو الافتراضي (بيتعدّل من النافذة وبينحفظ بـ settings.json)
 $CsvCurrency  = "شيكل"    # اسم العملة بملفات السجل (ثابت بكل اللغات)
@@ -14,7 +17,7 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 # النص الأصلي عربي، و L بترجع ترجمته إذا اللغة إنجليزي. ملفات الـ CSV وأسماء القطع المحفوظة بتضل عربي دايماً
 $script:Lang = "ar"
 try {
-    $sj0 = Join-Path $PSScriptRoot "settings.json"; $st0 = ""
+    $sj0 = Join-Path $DataDir "settings.json"; $st0 = ""
     foreach ($sf0 in $sj0, "$sj0.bak") { if (Test-Path -LiteralPath $sf0) { $st0 = [IO.File]::ReadAllText($sf0); if ($st0.TrimStart([char]0xFEFF).TrimStart().StartsWith('{')) { break } } }
     if ($st0 -match '"Lang"\s*:\s*"en"') { $script:Lang = "en" }
 } catch {}
@@ -341,7 +344,8 @@ public static class PMNative {
 "@
 } catch {}
 
-$Dir          = $PSScriptRoot
+$Dir          = $DataDir
+if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory $Dir -Force | Out-Null }
 $LogPath      = Join-Path $Dir "سجل الكهرباء.csv"
 $DailyPath    = Join-Path $Dir "الملخص اليومي.csv"
 $SettingsPath = Join-Path $Dir "settings.json"
@@ -1478,12 +1482,14 @@ function Get-BrowserExe {
     }
     $null
 }
+# العدّاد شغّال بصلاحيات أدمن: الملفات بتنفتح عن طريق explorer عشان البرنامج اللي بيفتحها يشتغل بصلاحيات المستخدم العادية
+function Open-AsUser([string]$path) { Start-Process explorer.exe -ArgumentList ('"' + $path + '"') }
 # بيطبع صفحة الملخص لملف PDF (عن طريق Edge بدون ما يفتح نافذة) وبيفتحه
 function Export-DailyPdf {
     [void](Save-All)
     if (-not (Export-DailyHtml)) { return (L "ما قدرت أجهّز الملخص") }
     $br = Get-BrowserExe
-    if (-not $br) { Start-Process $ReportPath; return (L "ما لقيت Edge. اطبع الصفحة PDF من المتصفح (Ctrl+P)") }
+    if (-not $br) { Open-AsUser $ReportPath; return (L "ما لقيت Edge. اطبع الصفحة PDF من المتصفح (Ctrl+P)") }
     $out = $PdfPath
     try { if (Test-Path $out) { Remove-Item $out -Force -ErrorAction Stop } } catch { $out = Join-Path $Dir ((L "الملخص اليومي {0}.pdf") -f (Get-Date).ToString("yyyy-MM-dd HHmmss", $inv)) }
     $tmpOut = Join-Path $env:TEMP "pm_summary.pdf"; Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue
@@ -1497,11 +1503,11 @@ function Export-DailyPdf {
     $form.Cursor = [System.Windows.Forms.Cursors]::Default
     if (-not (Test-Path $tmpOut) -or (Get-Item $tmpOut).Length -lt 1000) { return (L "ما زبط التصدير. افتح الملخص واطبعه PDF (Ctrl+P)") }
     Move-Item $tmpOut $out -Force
-    Start-Process $out
+    Open-AsUser $out
     $null
 }
 
-function Open-DailyReport { [void](Save-All); if (Export-DailyHtml) { Start-Process $ReportPath } else { Start-Process $DailyPath } }
+function Open-DailyReport { [void](Save-All); if (Export-DailyHtml) { Open-AsUser $ReportPath } else { Open-AsUser $DailyPath } }
 
 function Save-All {
     if (Get-Command Save-GameSession -ErrorAction SilentlyContinue) { Save-GameSession }
@@ -2336,8 +2342,8 @@ function Update-Meter {
 try {
     Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class PMAumid { [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); }'
     $Aumid = "ArabicElectricityMeter"
-    $iconPng = Join-Path $Dir "app-icon.png"
-    $launcherExe = Join-Path $Dir "PowerMeter.exe"
+    $iconPng = Join-Path $AppDir "app-icon.png"
+    $launcherExe = Join-Path $AppDir "PowerMeter.exe"
     if (-not (Test-Path $iconPng) -and (Test-Path $launcherExe)) {
         $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($launcherExe); $bmp = $ico.ToBitmap(); $bmp.Save($iconPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $ico.Dispose()
     }
@@ -2389,7 +2395,7 @@ public static class PMBalloon {
 } catch {}
 $script:BalloonIcon = [IntPtr]::Zero
 try {
-    $balPng = Join-Path $Dir "app-icon.png"
+    $balPng = Join-Path $AppDir "app-icon.png"
     if (Test-Path $balPng) {
         $balSrc = [System.Drawing.Image]::FromFile($balPng); $balBmp = New-Object System.Drawing.Bitmap 64, 64
         $balG = [System.Drawing.Graphics]::FromImage($balBmp); $balG.InterpolationMode = 'HighQualityBicubic'; $balG.DrawImage($balSrc, 0, 0, 64, 64); $balG.Dispose(); $balSrc.Dispose()
@@ -2425,7 +2431,7 @@ $trayIcon.Add_DoubleClick({ Show-Meter })
 $miShow.Add_Click({ Show-Meter })
 $miDaily.Add_Click({ Open-DailyReport })
 $miPdf.Add_Click({ $err = Export-DailyPdf; if ($err) { $Notifier.Show(5000, (L "عدّاد الكهرباء"), $err, [System.Windows.Forms.ToolTipIcon]::Warning) } })
-$miLog.Add_Click({ [void](Save-All); Start-Process $LogPath })
+$miLog.Add_Click({ [void](Save-All); Open-AsUser $LogPath })
 $miExit.Add_Click({ if ($script:Eco.On) { [void](Disable-Eco) }; $script:Exiting = $true; $form.Close() })   # بدون العدّاد ما في زر يرجّع التوفير
 
 $form.Add_FormClosing({
@@ -3086,8 +3092,9 @@ function Set-Language([string]$lg) {
     foreach ($fm in [System.Windows.Forms.Application]::OpenForms) { if ($fm.Modal) { return } }   # في نافذة مفتوحة
     $script:Lang = $lg; Save-Settings
     if ($form.Visible) { New-Item -ItemType File $ShowFlag -Force | Out-Null }
+    # أمر عادي مقروء (مش مشفّر): بيستنى العدّاد يسكّر وبعدين بيشغّل المهمة من جديد
     $cmd = "Wait-Process -Id $PID -ErrorAction SilentlyContinue; foreach (`$n in 1..10) { Start-Sleep -Milliseconds 700; schtasks.exe /run /tn PowerMeter | Out-Null; Start-Sleep -Milliseconds 800; if ((Get-ScheduledTask PowerMeter).State -eq 'Running') { break } }"
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd)))
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -Command "' + $cmd + '"')
     $script:Exiting = $true; $form.Close()
 }
 $smLang = New-Object System.Windows.Forms.ToolStripMenuItem($(if ($IsRtl) { "اللغة / Language" } else { "Language / اللغة" }))

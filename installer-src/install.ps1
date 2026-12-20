@@ -1,9 +1,11 @@
-﻿# يشتغل من ملف التثبيت (بصلاحيات أدمن) بعد ما ينفك كل إشي بمجلد البرنامج
-param([string]$Dir, [string]$TaskName = "PowerMeter", [switch]$Test, [string]$Device = "", [string]$Lang = "")
+﻿# يشتغل من ملف التثبيت (بصلاحيات أدمن) بعد ما ينفك البرنامج بـ $AppDir
+# $AppDir: ملفات البرنامج (Program Files، بس الأدمن بيقدر يعدّل فيها). $Dir: السجلات والإعدادات (مجلد بالمستندات)
+param([string]$Dir, [string]$AppDir = "", [string]$TaskName = "PowerMeter", [switch]$Test, [string]$Device = "", [string]$Lang = "")
+if (-not $AppDir) { $AppDir = $Dir }
 $ErrorActionPreference = 'Continue'
 Start-Transcript -Path (Join-Path $Dir "install-log.txt") -Force | Out-Null
-$ps1 = Join-Path $Dir "PowerMeter.ps1"
-$launcher = Join-Path $Dir "PowerMeter.exe"
+$ps1 = Join-Path $AppDir "PowerMeter.ps1"
+$launcher = Join-Path $AppDir "PowerMeter.exe"
 
 # 0) نوع الجهاز (كمبيوتر/لابتوب) واللغة بينحفظوا بالإعدادات، وباقي الإعدادات القديمة بتضل
 if ($Device -in 'PC', 'Laptop' -or $Lang -in 'ar', 'en') {
@@ -19,13 +21,13 @@ if ($Device -in 'PC', 'Laptop' -or $Lang -in 'ar', 'en') {
 
 # 1) درايفر PawnIO (لقراءة حرارة المعالج)
 if (-not $Test -and -not (Get-Service PawnIO -ErrorAction SilentlyContinue)) {
-    $p = Start-Process (Join-Path $Dir "PawnIO\PawnIO_setup.exe") -ArgumentList '-install', '-silent' -Wait -PassThru
+    $p = Start-Process (Join-Path $AppDir "PawnIO\PawnIO_setup.exe") -ArgumentList '-install', '-silent' -Wait -PassThru
     "PawnIO exit: $($p.ExitCode)"
 }
 
 # 2) تشغيل تلقائي مع الويندوز بصلاحيات أدمن
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ps1`" -Tray" -WorkingDirectory $Dir
+$action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ps1`" -Tray -DataDir `"$Dir`"" -WorkingDirectory $Dir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel $(if ($Test) { 'Limited' } else { 'Highest' })
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
@@ -54,7 +56,7 @@ if (-not $Test) {
     # 4) يظهر بقائمة البرامج بالويندوز، ومنها بتقدر تزيله
     $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerMeterArabic"
     New-Item $key -Force | Out-Null
-    $vals = @{ DisplayName = $appName; DisplayVersion = "1.2"; Publisher = $(if ($Lang -eq 'en') { "Eng. Ahmed Abo Shaqfa" } else { "م. أحمد أبو شقفة" }); DisplayIcon = "$launcher,0"; InstallLocation = $Dir; UninstallString = "`"$(Join-Path $Dir 'Uninstall.exe')`" /uninstall"; NoModify = 1; NoRepair = 1 }
+    $vals = @{ DisplayName = $appName; DisplayVersion = "1.2"; Publisher = $(if ($Lang -eq 'en') { "Eng. Ahmed Abo Shaqfa" } else { "م. أحمد أبو شقفة" }); DisplayIcon = "$launcher,0"; InstallLocation = $AppDir; DataLocation = $Dir; UninstallString = "`"$(Join-Path $AppDir 'Uninstall.exe')`" /uninstall"; NoModify = 1; NoRepair = 1 }
     foreach ($k in $vals.Keys) { New-ItemProperty $key -Name $k -Value $vals[$k] -PropertyType $(if ($vals[$k] -is [int]) { 'DWord' } else { 'String' }) -Force | Out-Null }
 }
 
